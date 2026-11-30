@@ -51,6 +51,38 @@ def sample_choices(
     return domain.gather(idx)
 
 
+# Below one row in this many, a rule builds and scatters only the rows it
+# matches; above, it builds every row and selects, which costs less than a
+# scatter of most of a string column.
+_SCATTER_SHARE = 4
+
+
+def _values_at(
+    choices: tuple,
+    weights: tuple[float, ...] | None,
+    dtype: pl.DataType,
+    seed: int | None,
+    row_offset: int,
+    n: int,
+    rows: pl.Series,
+) -> pl.Series:
+    """`sample_choices(...)` of the window's `n` rows, at `rows` only: the
+    index column is drawn whole -- a row's value is its position's -- and
+    only the matched rows' values are built, so a rule matching a tenth of
+    the rows builds a tenth of the values."""
+    domain = typed_values(choices, dtype)
+    if len(choices) == 1:
+        return domain.gather(pl.repeat(0, rows.len(), dtype=pl.UInt32, eager=True))
+    plan = column_plan(
+        "__idx",
+        "index",
+        n_categories=len(choices),
+        weights=[float(w) for w in weights] if weights is not None else None,
+    )
+    idx = _generate_dataframe([plan], n, seed, row_offset)["__idx"]
+    return domain.gather(idx.gather(rows))
+
+
 def apply_column_rules(
     df: pl.DataFrame,
     name: str,
@@ -85,16 +117,34 @@ def apply_column_rules(
     claimed = column.is_null()
     for index, rule in enumerate(spec.rules):
         mask = df.select(rule_condition(rule).fill_null(False)).to_series() & ~claimed
-        if not mask.any():
+        matched = mask.sum()
+        if not matched:
             continue
-        values = sample_choices(
-            rule.choices,
-            df.height,
-            None if seed is None else pass_seed(seed, f"rule:{index}"),
-            weights=rule.weights,
-            dtype=spec.dtype,
-            row_offset=row_offset,
-        )
-        column = column.zip_with(~mask, values)
+        rule_seed = None if seed is None else pass_seed(seed, f"rule:{index}")
+        if matched * _SCATTER_SHARE < df.height:
+            # A rule matching few rows builds only theirs, and writes them in.
+            rows = mask.arg_true()
+            column = column.scatter(
+                rows,
+                _values_at(
+                    rule.choices,
+                    rule.weights,
+                    spec.dtype,
+                    rule_seed,
+                    row_offset,
+                    df.height,
+                    rows,
+                ),
+            )
+        else:
+            values = sample_choices(
+                rule.choices,
+                df.height,
+                rule_seed,
+                weights=rule.weights,
+                dtype=spec.dtype,
+                row_offset=row_offset,
+            )
+            column = column.zip_with(~mask, values)
         claimed = claimed | mask
     return df.with_columns(column.alias(name))

@@ -148,6 +148,20 @@ def forest_parents(
         raise GenerationError(str(exc)) from exc
 
 
+def forest_window(
+    rows_seed: int, parent_seed: int, sizes: list[int], roots: int, start: int, m: int
+) -> pl.Series:
+    """Rows `[start, start + m)` of a forest: each row's child reference
+    index, then each row's parent, as one `UInt64` run of `2 * m` --
+    `permuted_at` over the rows, then `forest_parents`, in one pass."""
+    try:
+        return _extension().forest_window(
+            rows_seed, parent_seed, sizes, roots, start, m
+        )
+    except ValueError as exc:
+        raise GenerationError(str(exc)) from exc
+
+
 def unique_values_at(plan: ColumnPlan, seed: int, rows: pl.Series) -> pl.Series:
     """What the unique column `plan` -- one with no nulls -- holds at `rows`
     of the frame `seed` describes: `generate_dataframe([plan], n, seed)`

@@ -9,6 +9,21 @@ page promises; before 1.0, a minor version could break any of them.
 
 ## [Unreleased]
 
+### Changed
+
+- **A hierarchy generates faster.** Each row's slot in the forest and its
+  parent are drawn in one pass, and a frame's references, when not
+  strings, are drawn in order and gathered rather than read one at a time:
+  a million rows with integer references take 10 ms, not 16 (2.0 took 11),
+  and with string references 22 ms, not 28. 2.1's notes called a
+  hierarchy faster from string references alone; with integer ones 2.1
+  was slower than 2.0, and is now faster than both. Seeded output is
+  unchanged.
+- **A rule matching few rows generates faster.** It builds values for
+  the rows it matches only, not for the whole column, when they are under
+  a quarter of it: a rule on a tenth of a million rows takes 6.6 ms, not
+  8.7 (1.7 took 6.3). Seeded output is unchanged.
+
 ## [2.2.0] - 2026-11-28
 
 **An ordered spec, streamed.** `__order__ = "drawn"` draws the first

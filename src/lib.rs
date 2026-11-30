@@ -134,6 +134,26 @@ fn forest_parents(
     Ok(PySeries(series.into_series()))
 }
 
+/// Rows `start..start + m` of a forest: each row's child reference index,
+/// then each row's parent, as one `UInt64` run of `2 * m` --
+/// `permuted_at` and `forest_parents` in one pass.
+#[pyfunction]
+fn forest_window(
+    py: Python<'_>,
+    rows_seed: u64,
+    parent_seed: u64,
+    sizes: Vec<u64>,
+    roots: u64,
+    start: u64,
+    m: u64,
+) -> PyResult<PySeries> {
+    let values = py
+        .detach(|| permute::forest_window(rows_seed, parent_seed, &sizes, roots, start, m))
+        .map_err(PyValueError::new_err)?;
+    let series = UInt64Chunked::from_vec(PlSmallStr::from_static("reference"), values);
+    Ok(PySeries(series.into_series()))
+}
+
 /// What a unique column with no nulls holds at `rows` of the frame `seed`
 /// describes: `generate_dataframe([plan], n, seed)[plan.name]` gathered at
 /// `rows`, for rows anywhere in the frame and in any order, without drawing
@@ -418,5 +438,6 @@ fn _polspec(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(permuted_at, m)?)?;
     m.add_function(wrap_pyfunction!(unique_values_at, m)?)?;
     m.add_function(wrap_pyfunction!(forest_parents, m)?)?;
+    m.add_function(wrap_pyfunction!(forest_window, m)?)?;
     Ok(())
 }

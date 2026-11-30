@@ -241,6 +241,15 @@ class Linked(FrameSpec):
     __hierarchy__ = Hierarchy(child="CHILD_REF", parent="PARENT_REF", max_depth=5)
 
 
+class LinkedInt(FrameSpec):
+    """`Linked` with integer references: no strings to draw, so the layout
+    itself is most of the time (2.2.0 took 16.7 ms a million, 2.0 10.9)."""
+
+    node = ColSpec(pl.Int64, unique=True)
+    parent = ColSpec(pl.Int64, nullable=True)
+    __hierarchy__ = Hierarchy(child="node", parent="parent", max_depth=5)
+
+
 class LinkedWhole(Linked):
     """`Linked` laid out over the whole frame at once: 2.0's builder, which
     2.1's windowed default is measured against."""
@@ -675,6 +684,7 @@ CASES: tuple[Case, ...] = (
     Case("unique_together", "regression", (1_000_000,), _polspec(Composite)),
     Case("hierarchy", "regression", (100_000, 1_000_000), _polspec(Linked)),
     Case("hierarchy_whole", "regression", (100_000, 1_000_000), _polspec(LinkedWhole)),
+    Case("hierarchy_int", "regression", (100_000, 1_000_000), _polspec(LinkedInt)),
     Case(
         "hierarchy_batches_10k",
         "regression",

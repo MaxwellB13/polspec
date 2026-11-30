@@ -140,6 +140,12 @@ def forest_parents(
     """Each slot's parent in a forest of `sizes` slots per level beneath
     `roots` ultimate parents, as a reference index (`UInt64`)."""
 
+def forest_window(
+    rows_seed: int, parent_seed: int, sizes: list[int], roots: int, start: int, m: int
+) -> pl.Series:
+    """Rows `[start, start + m)` of a forest: each row's child reference
+    index, then each row's parent, as one `UInt64` run of `2 * m`."""
+
 def unique_values_at(plan: ColumnPlan, seed: int, rows: pl.Series) -> pl.Series:
     """What the unique column `plan`, with no nulls, holds at `rows` of the
     frame `seed` describes, without drawing the rows between."""
