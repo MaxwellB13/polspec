@@ -24,6 +24,7 @@ from polspec.errors import SpecError
 from polspec.expr import root_names
 
 if TYPE_CHECKING:
+    from polspec.foreign_key import ForeignKey
     from polspec.tablespec import TableSpec
 
 # Claims about a column's values that a pass can leave untrue of the columns
@@ -104,7 +105,10 @@ def passes_of(spec: TableSpec) -> list[Pass]:
                 ),
             )
         )
+    supplied = {fk.name for fk in hierarchy_keys(spec) if fk is not None}
     for fk in spec.foreign_keys:
+        if fk.name in supplied:
+            continue  # the hierarchy's pass writes its column from the parent
         # A key against another spec draws from that spec's frame, so it
         # reads nothing here; a self-referencing one reads this frame.
         reads = set(fk.ref_columns) if fk.references == "self" else set()
@@ -148,6 +152,18 @@ def passes_of(spec: TableSpec) -> list[Pass]:
             )
         )
     return passes
+
+
+def hierarchy_keys(spec: TableSpec) -> tuple[ForeignKey | None, ForeignKey | None]:
+    """The foreign keys on `spec`'s hierarchy's parent and child columns,
+    which supply its references (2.3): the hierarchy's pass writes those
+    columns from the keys' parents, and the keys have no pass of their own.
+    Either is None when that column has no key."""
+    hierarchy = spec.hierarchy
+    if hierarchy is None:
+        return None, None
+    by_column = {fk.columns[0]: fk for fk in spec.foreign_keys if len(fk.columns) == 1}
+    return by_column.get(hierarchy.parent), by_column.get(hierarchy.child)
 
 
 def rewritable_members(spec: TableSpec, members: Sequence[str]) -> frozenset[str]:

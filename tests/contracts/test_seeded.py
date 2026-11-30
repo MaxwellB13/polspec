@@ -42,6 +42,8 @@ from cases import (
     COLUMN_CASES,
     EVERY_DTYPE,
     KEPT,
+    KEYED_TREE,
+    KEYED_TREE_PARENT,
     STREAMED,
     STREAMED_PARENT,
     TABLE_CASES,
@@ -112,6 +114,18 @@ def _cases() -> dict[str, Callable[[], pl.DataFrame]]:
     cases["stream/scan"] = lambda: scan(
         streamed, 70_000, seed=29, batch_size=20_000, references=references
     ).collect()
+
+    folders = {"F": generate(KEYED_TREE_PARENT, 600, seed=37)}
+    cases["keyed/hierarchy"] = lambda: generate(
+        KEYED_TREE, 400, seed=41, references=folders
+    )
+    cases["keyed/hierarchy/batches"] = lambda: pl.concat(
+        list(
+            generate_batches(
+                KEYED_TREE, 400, batch_size=97, seed=41, references=folders
+            )
+        )
+    )
     return cases
 
 

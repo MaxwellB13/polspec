@@ -182,6 +182,45 @@ fn forest_kinds(
     Ok(PySeries(series.into_series()))
 }
 
+/// A run of references split by side of a positional forest
+/// (`permute::forest_sides`): the parent side's ranks and the leaves'
+/// (`UInt64`), and each reference's place in the two end to end (`UInt32`).
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn forest_sides(
+    py: Python<'_>,
+    seed: u64,
+    refs: PySeries,
+    sizes: Vec<u64>,
+    roots: u64,
+    internal: Vec<u64>,
+    counts: Vec<u64>,
+    internal_index: u32,
+) -> PyResult<(PySeries, PySeries, PySeries)> {
+    let refs = u64_values(&refs)?;
+    let sides = py
+        .detach(|| {
+            permute::forest_sides(
+                seed,
+                &refs,
+                &sizes,
+                roots,
+                &internal,
+                &counts,
+                internal_index,
+            )
+        })
+        .map_err(PyValueError::new_err)?;
+    let parents = UInt64Chunked::from_vec(PlSmallStr::from_static("parents"), sides.parents);
+    let leaves = UInt64Chunked::from_vec(PlSmallStr::from_static("leaves"), sides.leaves);
+    let order = UInt32Chunked::from_vec(PlSmallStr::from_static("order"), sides.order);
+    Ok((
+        PySeries(parents.into_series()),
+        PySeries(leaves.into_series()),
+        PySeries(order.into_series()),
+    ))
+}
+
 /// What a unique column with no nulls holds at `rows` of the frame `seed`
 /// describes: `generate_dataframe([plan], n, seed)[plan.name]` gathered at
 /// `rows`, for rows anywhere in the frame and in any order, without drawing
@@ -468,5 +507,6 @@ fn _polspec(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(forest_parents, m)?)?;
     m.add_function(wrap_pyfunction!(forest_window, m)?)?;
     m.add_function(wrap_pyfunction!(forest_kinds, m)?)?;
+    m.add_function(wrap_pyfunction!(forest_sides, m)?)?;
     Ok(())
 }

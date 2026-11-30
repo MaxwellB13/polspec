@@ -194,6 +194,29 @@ def forest_kinds(
         raise GenerationError(str(exc)) from exc
 
 
+def forest_sides(
+    seed: int,
+    refs: pl.Series,
+    sizes: list[int],
+    roots: int,
+    internal: list[int],
+    counts: list[int],
+    internal_index: int,
+) -> tuple[pl.Series, pl.Series, pl.Series]:
+    """A run of references split by side of a positional forest -- the
+    parent side holds the roots, the slots with children and, given a
+    kind's `counts`, the leaves of the internal kind; every other slot is a
+    leaf -- as each side's dense ranks, in the run's order, and each
+    reference's place in the two end to end. A rank is a function of the
+    reference and `seed` alone, as `forest_kinds`' kind is of a slot."""
+    try:
+        return _extension().forest_sides(
+            seed, refs, sizes, roots, internal, counts, internal_index
+        )
+    except ValueError as exc:
+        raise GenerationError(str(exc)) from exc
+
+
 def unique_values_at(plan: ColumnPlan, seed: int, rows: pl.Series) -> pl.Series:
     """What the unique column `plan` -- one with no nulls -- holds at `rows`
     of the frame `seed` describes: `generate_dataframe([plan], n, seed)`

@@ -167,6 +167,19 @@ def forest_kinds(
     """Each slot's kind in a positional forest, as a `UInt32` index into
     the kind's values."""
 
+def forest_sides(
+    seed: int,
+    refs: pl.Series,
+    sizes: list[int],
+    roots: int,
+    internal: list[int],
+    counts: list[int],
+    internal_index: int,
+) -> tuple[pl.Series, pl.Series, pl.Series]:
+    """A run of references split by side of a positional forest: the parent
+    side's ranks, the leaves' ranks, and each reference's place in the two
+    end to end."""
+
 def unique_values_at(plan: ColumnPlan, seed: int, rows: pl.Series) -> pl.Series:
     """What the unique column `plan`, with no nulls, holds at `rows` of the
     frame `seed` describes, without drawing the rows between."""

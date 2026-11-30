@@ -264,6 +264,8 @@
  "int8/batches": "fea6909b0ff2852793de71fd009fa2d7082ea295d45e23362bf659b01edcbcdc",
  "int8/generate": "e85905007a7e51f92c6bcd1ce5b516063f6b03bf122e095c3c247eed1cdf2a5e",
  "int8/scan": "f4677c5b1f117c2da4d068c3fcbb9c21d931ec83c1112894dc95dce99e23cecb",
+ "keyed/hierarchy": "c83c1f124380d4e9ac21460fb190af97e1fa307fa6aa73f4033d5dea625e35cf",
+ "keyed/hierarchy/batches": "c83c1f124380d4e9ac21460fb190af97e1fa307fa6aa73f4033d5dea625e35cf",
  "list_binary/batches": "f5fdd82f4d4434a8f503a6a3b3553a4053c9f1071dd36472b000a33f8ccac333",
  "list_binary/generate": "f8ec7d86e75439e5fbe422d0f7f19fb783d1c92d2d6518c400910e09054d6a92",
  "list_binary/scan": "79be3827badf00dd0a95b6b65908146bbf2efa13b276183b2d942ac5a507628f",

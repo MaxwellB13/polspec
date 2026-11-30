@@ -452,6 +452,27 @@ STREAMED = TableSpec(
     foreign_keys=[ForeignKey("account", references="P", ref_columns="id")],
 )
 
+# 2.3: a hierarchy over another table, its parent column keyed to it -- the
+# nodes with children drawn from the parent's keys, the others from the
+# child column's declaration.
+KEYED_TREE_PARENT = TableSpec(
+    "F", {"id": ColSpec(pl.String, unique=True, pattern=r"^F[0-9]{6}$")}
+)
+KEYED_TREE = TableSpec(
+    "K",
+    {
+        "child": ColSpec(pl.String, unique=True),
+        "parent": ColSpec(pl.String),
+        "kind": ColSpec(
+            pl.Enum(["leaf", "branch"]), choices={"leaf": 0.9, "branch": 0.1}
+        ),
+    },
+    hierarchy=Hierarchy(
+        child="child", parent="parent", max_depth=3, kind="kind", internal="branch"
+    ),
+    foreign_keys=[ForeignKey("parent", references="F", ref_columns="id")],
+)
+
 # Table cases a stream cannot hold to the whole frame: a hierarchy laid out
 # whole is not batched at all, and a key into the spec's own rows whose
 # referenced column cannot be read at a row is drawn per batch (Known

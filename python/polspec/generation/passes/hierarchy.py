@@ -27,6 +27,7 @@ from polspec._ffi import (
     column_plan,
     forest_kinds,
     forest_parents,
+    forest_sides,
     forest_window,
     permuted_at,
 )
@@ -424,10 +425,24 @@ def _windowed_pool_spec(spec: ColSpec) -> ColSpec:
     )
 
 
-class _Layout:
-    """The forest's levels over `n` slots, and the keyed choices on them."""
+@dataclasses.dataclass(frozen=True)
+class Supplied:
+    """A foreign key supplying a hierarchy's references: its name, for an
+    error, and the distinct keys its parent offers, in the order they
+    first occur (`parent_keys_of`)."""
 
-    def __init__(self, hierarchy: Hierarchy, n: int, seed: int) -> None:
+    name: str
+    values: pl.Series
+
+
+class _Layout:
+    """The forest's levels over `n` slots, and the keyed choices on them.
+    `positional` fixes which slots have children (2.3): asked for by
+    `levels` or `kind`, or by a key on either link column."""
+
+    def __init__(
+        self, hierarchy: Hierarchy, n: int, seed: int, *, positional: bool = False
+    ) -> None:
         self.sizes = _level_sizes(hierarchy, n, room_for_roots=True)
         self.roots = _root_count(hierarchy, n, self.sizes)
         self.starts = [0]
@@ -442,7 +457,7 @@ class _Layout:
         # layout, where a slot past level 1 picks anywhere above.
         self.internal = (
             _internal_counts(hierarchy, n, self.sizes, self.roots)
-            if hierarchy.positional
+            if positional or hierarchy.positional
             else []
         )
         self.n = n
@@ -475,18 +490,17 @@ class _Layout:
         )
 
 
-def _kinds(
-    layout: _Layout,
-    hierarchy: Hierarchy,
-    spec: ColSpec,
-    slots: pl.Series,
-    seed: int,
-) -> pl.Series:
-    """Each slot's kind: `internal` for one with children, and for any
-    other the kind column's values in exact shares of its weights over all
-    the frame's slots without children, one's from its rank among them
-    through a keyed permutation -- so a window takes the kinds the whole
-    frame gives its slots."""
+@dataclasses.dataclass(frozen=True)
+class _KindPlan:
+    """A kind column's values, the exact count of each over the slots
+    without children, and which value is `internal`."""
+
+    domain: pl.Series
+    counts: list[int]
+    internal: int
+
+
+def _kind_plan(layout: _Layout, hierarchy: Hierarchy, spec: ColSpec) -> _KindPlan:
     domain = domain_of(spec)
     if domain is None:  # the spec refuses a kind column without one
         raise GenerationError(f"Hierarchy.kind {hierarchy.kind!r} has no values")
@@ -494,15 +508,50 @@ def _kinds(
     if weights is None or len(weights) != domain.len():
         weights = (1.0,) * domain.len()
     leaves = layout.n - sum(layout.internal)
+    return _KindPlan(
+        domain,
+        exact_counts(weights, leaves),
+        domain.to_list().index(hierarchy.internal),
+    )
+
+
+def _kinds(layout: _Layout, plan: _KindPlan, slots: pl.Series, seed: int) -> pl.Series:
+    """Each slot's kind: `internal` for one with children, and for any
+    other the kind column's values in exact shares of its weights over all
+    the frame's slots without children, one's from its rank among them
+    through a keyed permutation -- so a window takes the kinds the whole
+    frame gives its slots."""
     index = forest_kinds(
         pass_seed(seed, "kind"),
         slots,
         layout.sizes,
         layout.internal,
-        exact_counts(weights, leaves),
-        domain.to_list().index(hierarchy.internal),
+        plan.counts,
+        plan.internal,
     )
-    return domain.gather(index)
+    return plan.domain.gather(index)
+
+
+def _keyed(
+    supplied: Supplied, needed: int, seed: int, ranks: pl.Series, what: str
+) -> pl.Series:
+    """`supplied`'s keys at `ranks`, dense ranks among `needed`: a keyed
+    permutation of all the parent's keys, so distinct ranks take distinct
+    keys, and a window the keys the whole frame takes there. A parent with
+    fewer than `needed` keys is refused, whichever window asks."""
+    have = supplied.values.len()
+    if have < needed:
+        raise GenerationError(
+            f"ForeignKey {supplied.name!r} supplies the hierarchy's {what} "
+            f"{needed:,} distinct keys in all, and its parent offers {have:,}. "
+            "Generate more parent rows, or fewer of these."
+        )
+    if ranks.len() * 2 < needed:
+        return supplied.values.gather(permuted_at(have, seed, ranks))
+    # More ranks than half the keys needed, as a whole frame asks for: map
+    # every rank once and gather -- a parent's rank repeats once a child.
+    every = pl.int_range(0, needed, dtype=pl.UInt64, eager=True)
+    return supplied.values.gather(permuted_at(have, seed, every)).gather(ranks)
 
 
 def _windowed_cycle_edits(
@@ -553,7 +602,12 @@ def _windowed_cycle_edits(
 
 @functools.lru_cache(maxsize=32)
 def _damage_for(
-    hierarchy: Hierarchy, n: int, seed: int, cycles: int, self_references: int
+    hierarchy: Hierarchy,
+    n: int,
+    seed: int,
+    cycles: int,
+    self_references: int,
+    positional: bool,
 ) -> tuple[dict[int, int], frozenset[int]]:
     """The windowed damage of one frame, computed once however many windows
     ask -- both are functions of these alone, and a stream asks for them in
@@ -565,7 +619,7 @@ def _damage_for(
     pointing it at itself would open that loop. *Since 2.2; 2.1 could
     break a cycle so, leaving fewer than asked for.*
     """
-    layout = _Layout(hierarchy, n, seed)
+    layout = _Layout(hierarchy, n, seed, positional=positional)
     if cycles:
         edits, on_loops = _windowed_cycle_edits(layout, cycles, seed)
     else:
@@ -610,10 +664,21 @@ def apply_windowed_hierarchy(
     row_offset: int = 0,
     cycles: int = 0,
     self_references: int = 0,
+    keyed: bool = False,
+    parent_keys: Supplied | None = None,
+    child_keys: Supplied | None = None,
 ) -> pl.DataFrame:
     """Rewrites the child and parent columns of rows `[row_offset, row_offset
     + df.height)` as the forest of the declared depth that a frame of
     `frame_rows` rows holds there.
+
+    `keyed` is a foreign key on either link column, which fixes the layout
+    by position as `levels` and `kind` do; `parent_keys` and `child_keys`
+    are those keys' parents, when given (2.3). A child key's parent
+    supplies every reference -- a parent key, if any, points at the same
+    column. A parent key's alone supplies the roots and the nodes with
+    children (and the leaves of the internal kind), and the other leaves
+    are drawn from the child column's declaration.
 
     Each row's place in the forest -- its slot, its parent, both references
     -- is drawn from its position and `seed` alone, so any window is the
@@ -627,15 +692,35 @@ def apply_windowed_hierarchy(
         return df
     n = frame_rows
     child, parent = hierarchy.child, hierarchy.parent
-    layout = _Layout(hierarchy, n, seed)
+    positional = keyed or hierarchy.positional
+    layout = _Layout(hierarchy, n, seed, positional=positional)
     pool = _windowed_pool_spec(columns[child])
     pool_seed = pass_seed(seed, "pool")
+    plan = (
+        None
+        if hierarchy.kind is None
+        else _kind_plan(layout, hierarchy, columns[hierarchy.kind])
+    )
+    if child_keys is None and parent_keys is not None and (cycles or self_references):
+        raise GenerationError(
+            "cycles= and self_references= point a parent at a node without "
+            f"children, which ForeignKey {parent_keys.name!r} cannot supply: its "
+            "parent holds the nodes with children, and the other nodes are drawn "
+            f"from the declaration of {child!r}. Key {child!r} to the same column "
+            "as well, or generate without the damage."
+        )
+    parent_side = layout.roots + sum(layout.internal)
+    if plan is not None:
+        parent_side += plan.counts[plan.internal]
     # The whole frame's references must fit the child column's space, not
     # only this window's: the last one is drawn first, so the refusal is the
     # same whichever window asks.
-    unique_at(
-        child, pool, pool_seed, pl.Series([layout.roots + n - 1], dtype=pl.UInt64)
-    )
+    from_column = 0 if child_keys is not None else layout.roots + n
+    if child_keys is None and parent_keys is not None:
+        from_column -= parent_side
+    if from_column:
+        last = pl.Series([from_column - 1], dtype=pl.UInt64)
+        unique_at(child, pool, pool_seed, last)
 
     indices = layout.window(row_offset, m)
 
@@ -643,7 +728,9 @@ def apply_windowed_hierarchy(
         rows = pl.int_range(row_offset, row_offset + m, dtype=pl.UInt64, eager=True)
         children, parents = indices.slice(0, m), indices.slice(m, m)
         slots = children - layout.roots
-        edits, pointed = _damage_for(hierarchy, n, seed, cycles, self_references)
+        edits, pointed = _damage_for(
+            hierarchy, n, seed, cycles, self_references, positional
+        )
         if edits:
             keys = pl.Series(list(edits), dtype=pl.UInt64)
             hit = slots.is_in(keys)
@@ -657,10 +744,42 @@ def apply_windowed_hierarchy(
                 parents = parents.scatter(hit.arg_true(), children.filter(hit))
         indices = pl.concat([children, parents])
 
-    refs = _references(child, pool, pool_seed, indices, layout.roots + n)
+    keys_seed = pass_seed(seed, "keys")
+    if child_keys is not None:
+        refs = _keyed(
+            child_keys,
+            layout.roots + n,
+            keys_seed,
+            indices,
+            f"references -- {layout.roots:,} roots and a node a row --",
+        )
+        refs = frames.plain(refs).cast(df.schema[child])
+    elif parent_keys is not None:
+        on_parent, on_leaf, order = forest_sides(
+            pass_seed(seed, "kind"),
+            indices,
+            layout.sizes,
+            layout.roots,
+            layout.internal,
+            [] if plan is None else plan.counts,
+            0 if plan is None else plan.internal,
+        )
+        empty = "" if plan is None else f", {plan.counts[plan.internal]:,} empty"
+        parents = _keyed(
+            parent_keys,
+            parent_side,
+            keys_seed,
+            on_parent,
+            f"parents -- {layout.roots:,} roots, {sum(layout.internal):,} nodes "
+            f"with children{empty} --",
+        )
+        parents = frames.plain(parents).cast(df.schema[child])
+        leaves = _references(child, pool, pool_seed, on_leaf, from_column)
+        refs = pl.concat([parents, leaves.alias(parents.name)]).gather(order)
+    else:
+        refs = _references(child, pool, pool_seed, indices, layout.roots + n)
     written = [refs.slice(0, m).alias(child), refs.slice(m, m).alias(parent)]
-    if hierarchy.kind is not None:
+    if plan is not None:
         slots = indices.slice(0, m) - layout.roots
-        kinds = _kinds(layout, hierarchy, columns[hierarchy.kind], slots, seed)
-        written.append(kinds.alias(hierarchy.kind))
+        written.append(_kinds(layout, plan, slots, seed).alias(str(hierarchy.kind)))
     return df.with_columns(written)

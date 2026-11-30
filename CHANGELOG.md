@@ -24,6 +24,18 @@ page promises; before 1.0, a minor version could break any of them.
   the links. Every child with children takes `internal`, and the others
   take the column's values in exact shares of its weights. A new finding,
   `hierarchy_kind`, reports a child with children of another kind.
+- **A foreign key can supply a hierarchy's references.** A `ForeignKey`
+  on a hierarchy's parent column, refused until now, draws the roots and
+  every node with children -- and, with a kind, the childless nodes of the
+  internal kind -- from the key's parent, without replacement; the other
+  nodes come from the child column's own declaration. A key on the child
+  column supplies every reference, and one on each column points at the
+  same column. Either key asks for the fixed layout above, holds by
+  construction, and is checked by validation as any key is. A parent with
+  too few keys is refused with the count needed; a parent not given
+  leaves the column to its declaration, as for any key. `cycles=` and
+  `self_references=` beside a parent key alone are refused, since they
+  would point a parent at a node its parent cannot hold.
 - **Spec files** hold `levels:`, `kind:` and `internal:` under
   `hierarchy:`, each written only when set; the format stays at version 4.
 
