@@ -57,6 +57,7 @@ FindingCode = Literal[
     "hierarchy_multi_parent",
     "hierarchy_cycle",
     "hierarchy_depth",
+    "hierarchy_kind",
     "order",
     "row_count",
 ]

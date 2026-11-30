@@ -99,6 +99,7 @@ Three findings, on top of everything a column declares for itself:
 | `hierarchy_multi_parent` | a reference appears as a child in more than one row, so it has no single ultimate parent |
 | `hierarchy_cycle` | a row's chain of parents never reaches an ultimate parent |
 | `hierarchy_depth` | a chain is longer than the declared `max_depth`, without being a loop |
+| `hierarchy_kind` | a child with children of its own is not of the `internal` kind (*since 2.3*) |
 
 A row inside a loop is reported as a cycle rather than as a depth violation:
 it is both, and the loop is the useful half. `hierarchy_cycle` counts every

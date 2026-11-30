@@ -597,6 +597,10 @@ HIERARCHY_FIELDS: tuple[Field, ...] = (
     # that is not the default, so a 2.0 file reads, and a file that sets it
     # is refused by 2.0 by name.
     Field("layout", omit_if=lambda v, obj: v == "windowed"),
+    # Added optional keys on version 4 (2.3), each written only when set.
+    Field("levels", omit_if=_if_none, to_data=list, to_source=lambda v: repr(list(v))),
+    Field("kind", omit_if=_if_none),
+    Field("internal", omit_if=lambda v, obj: obj.kind is None),
 )
 
 

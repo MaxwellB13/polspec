@@ -584,3 +584,236 @@ def test_yaml_round_trip(tmp_path):
     path = tmp_path / "links.yaml"
     Links.to_yaml(path)
     assert FrameSpec.from_yaml(path).spec.hierarchy == Links.spec.hierarchy
+
+
+# ---------------------------------------------------------------------------
+# Which children have children, fixed by position: levels= and kind= (2.3)
+# ---------------------------------------------------------------------------
+
+
+class Store(FrameSpec):
+    """A file store: folders hold documents, images and other folders."""
+
+    folder_id = ColSpec(pl.String)
+    item_kind = ColSpec(
+        pl.Enum(["document", "image", "folder"]),
+        choices={"document": 0.80, "image": 0.18, "folder": 0.02},
+    )
+    item_id = ColSpec(pl.String, unique=True)
+    __hierarchy__ = Hierarchy(
+        child="item_id",
+        parent="folder_id",
+        max_depth=4,
+        kind="item_kind",
+        internal="folder",
+        levels=[0.90, 0.07, 0.02, 0.01],
+    )
+
+
+STORE_ROWS = 10_000
+
+
+def _has_children(df: pl.DataFrame, child: str, parent: str) -> pl.Series:
+    return df[child].is_in(df[parent].implode())
+
+
+def _depth_counts(df: pl.DataFrame, child: str, parent: str) -> list[int]:
+    parent_of = dict(zip(df[child].to_list(), df[parent].to_list(), strict=True))
+    depths = pl.Series("depth", [depth_of(parent_of, ref) for ref in parent_of])
+    return depths.value_counts().sort("depth")["count"].to_list()
+
+
+def test_levels_set_the_rows_at_each_depth_exactly():
+    df = Store.generate(STORE_ROWS, seed=SEED)
+    assert _depth_counts(df, "item_id", "folder_id") == [9_000, 700, 200, 100]
+
+
+def test_the_children_with_children_are_fixed_by_branching():
+    """Each level's first `ceil(size below / branching)` slots have a child,
+    and no other slot does: 700, 200 and 100 rows below at the default
+    branching of 3 make 234 + 67 + 34 children with children, and the 9,000
+    rows of level 1 sit under 3,000 roots."""
+    df = Store.generate(STORE_ROWS, seed=SEED)
+    assert _has_children(df, "item_id", "folder_id").sum() == 234 + 67 + 34
+    roots = set(df["folder_id"]) - set(df["item_id"])
+    assert len(roots) == 3_000
+
+
+def test_every_child_with_children_is_internal():
+    df = Store.generate(STORE_ROWS, seed=SEED)
+    internal = df.filter(_has_children(df, "item_id", "folder_id"))
+    assert (internal["item_kind"] == "folder").all()
+    Store.validate(df)
+
+
+def test_the_other_children_take_the_kinds_in_exact_shares():
+    """9,665 children without children, in shares of 0.80, 0.18 and 0.02 --
+    7,732, 1,739.7 and 193.3, the one row the floors leave going to the
+    largest remainder -- and every folder with children besides."""
+    df = Store.generate(STORE_ROWS, seed=SEED)
+    counts = dict(df["item_kind"].value_counts().iter_rows())
+    assert counts == {"document": 7_732, "image": 1_740, "folder": 193 + 335}
+
+
+def test_a_child_with_children_of_another_kind_is_reported():
+    df = Store.generate(STORE_ROWS, seed=SEED)
+    has_children = _has_children(df, "item_id", "folder_id")
+    damaged = df.with_columns(
+        pl.when(has_children)
+        .then(pl.lit("image"))
+        .otherwise(pl.col("item_kind"))
+        .cast(df["item_kind"].dtype)
+        .alias("item_kind")
+    )
+    report = Store.inspect(damaged)
+    (finding,) = report.by_code("hierarchy_kind")
+    assert finding.count == has_children.sum()
+    assert finding.columns == ("item_id", "folder_id", "item_kind")
+    assert report.rows(finding).collect().height == finding.count
+
+
+def test_a_kind_read_back_as_text_is_the_same_kind():
+    df = Store.generate(STORE_ROWS, seed=SEED)
+    assert Store.inspect(df.with_columns(pl.col("item_kind").cast(pl.String))).passed
+
+
+def test_a_self_reference_is_not_a_kind_finding():
+    """A row pointing at itself is reported as the self-reference it is,
+    not as a document with a child."""
+    df = Store.generate(STORE_ROWS, seed=SEED, self_references=4)
+    report = Store.inspect(df)
+    assert report.by_code("hierarchy_cycle")
+    assert not report.by_code("hierarchy_kind")
+
+
+@pytest.mark.parametrize("batch_size", [1, 77, 2_600, 10_000])
+def test_a_positional_hierarchy_streams_as_its_whole_frame(batch_size):
+    whole = Store.generate(STORE_ROWS, seed=SEED, cycles=2, self_references=3)
+    batches = Store.generate_batches(
+        STORE_ROWS, batch_size=batch_size, seed=SEED, cycles=2, self_references=3
+    )
+    assert pl.concat(list(batches)).equals(whole)
+
+
+def test_levels_alone_fix_the_layout_without_a_kind():
+    class Tree(FrameSpec):
+        node = ColSpec(pl.Int64, unique=True)
+        up = ColSpec(pl.Int64)
+        __hierarchy__ = Hierarchy(
+            child="node",
+            parent="up",
+            max_depth=3,
+            branching=2.0,
+            levels=[0.5, 0.3, 0.2],
+        )
+
+    df = Tree.generate(1_000, seed=SEED)
+    assert _depth_counts(df, "node", "up") == [500, 300, 200]
+    # ceil(300 / 2) + ceil(200 / 2) children with children, under 250 roots.
+    assert _has_children(df, "node", "up").sum() == 150 + 100
+    assert len(set(df["up"]) - set(df["node"])) == 250
+    Tree.validate(df)
+
+
+def test_roots_beside_levels_are_exact():
+    class Tree(FrameSpec):
+        node = ColSpec(pl.Int64, unique=True)
+        up = ColSpec(pl.Int64)
+        __hierarchy__ = Hierarchy(
+            child="node", parent="up", max_depth=2, roots=40, levels=[0.8, 0.2]
+        )
+
+    df = Tree.generate(1_000, seed=SEED)
+    assert len(set(df["up"]) - set(df["node"])) == 40
+    # Level 1's 800 children over 40 roots is 20 a root: 200 / 20 below.
+    assert _has_children(df, "node", "up").sum() == 10
+
+
+def test_a_spec_without_levels_or_kind_keeps_its_layout():
+    """2.2's layout, and so its seeded frame, for every hierarchy that does
+    not ask for the new one -- `contracts/seeded.json` holds the digests."""
+    assert not Links.spec.hierarchy.positional
+    assert Store.spec.hierarchy.positional
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"levels": [0.5, 0.5]}, "gives 2 share"),
+        ({"levels": [0.5, 0.3, 0.1]}, "sums to 0.9"),
+        ({"levels": [1.0, 0.0, 0.0]}, "above zero"),
+        ({"levels": "abc"}, "list of shares"),
+        ({"kind": "sort"}, "needs internal="),
+        ({"internal": "dir"}, "no kind= column"),
+        ({"kind": "up", "internal": "dir"}, "one of the link columns"),
+        ({"layout": "whole", "levels": [0.5, 0.3, 0.2]}, "layout='whole'"),
+    ],
+)
+def test_a_malformed_declaration_is_refused(changes, message):
+    with pytest.raises(SpecError, match=message):
+        Hierarchy(child="down", parent="up", max_depth=3, **changes)
+
+
+def _store_with(**kind_column) -> None:
+    class Bad(FrameSpec):
+        up = ColSpec(pl.String)
+        down = ColSpec(pl.String)
+        sort = ColSpec(pl.String, **kind_column)
+        __hierarchy__ = Hierarchy(
+            child="down", parent="up", kind="sort", internal="dir"
+        )
+
+
+@pytest.mark.parametrize(
+    ("kind_column", "message"),
+    [
+        ({}, "no finite set of values"),
+        ({"choices": ["file", "link"]}, "not one of kind column"),
+        ({"choices": ["dir", "file"], "unique": True}, "unique=True"),
+        (
+            {
+                "choices": ["dir", "file"],
+                "rules": (ColRule(when=col("up") == "a", choices=["file"]),),
+            },
+            "carries rules and is part of the hierarchy",
+        ),
+    ],
+)
+def test_a_kind_column_the_hierarchy_cannot_write_is_refused(kind_column, message):
+    with pytest.raises(SpecError, match=message):
+        _store_with(**kind_column)
+
+
+def test_an_unknown_kind_column_is_refused():
+    with pytest.raises(SpecError, match=r"Hierarchy\.kind references unknown column"):
+
+        class Bad(FrameSpec):
+            up = ColSpec(pl.String)
+            down = ColSpec(pl.String)
+            __hierarchy__ = Hierarchy(
+                child="down", parent="up", kind="sort", internal="dir"
+            )
+
+
+def test_a_kind_column_cannot_be_pinned():
+    with pytest.raises(GenerationError, match="item_kind"):
+        Store.generate(100, seed=SEED, fixed={"item_kind": "image"})
+
+
+def test_rename_and_drop_carry_the_kind():
+    renamed = Store.spec.rename({"item_kind": "sort"})
+    assert renamed.hierarchy.kind == "sort"
+    assert FrameSpec.from_spec(renamed).generate(200, seed=SEED).height == 200
+    dropped = Store.spec.drop("item_kind").hierarchy
+    assert dropped.kind is None
+    assert dropped.internal is None
+    assert dropped.levels == Store.spec.hierarchy.levels
+
+
+def test_a_positional_hierarchy_survives_a_file_and_python(tmp_path):
+    path = tmp_path / "store.yaml"
+    Store.to_yaml(path)
+    assert FrameSpec.from_yaml(path).spec.hierarchy == Store.spec.hierarchy
+    source = Store.to_python()
+    assert "levels=[0.9, 0.07, 0.02, 0.01]" in source
+    assert "kind='item_kind', internal='folder'" in source

@@ -136,27 +136,59 @@ def drawn_float_slots(
 
 
 def forest_parents(
-    seed: int, slots: pl.Series, sizes: list[int], roots: int
+    seed: int,
+    slots: pl.Series,
+    sizes: list[int],
+    roots: int,
+    internal: list[int] | None = None,
 ) -> pl.Series:
     """Each slot's parent in a forest laid out level by level -- `sizes`
     slots per level beneath `roots` ultimate parents -- as a reference
     index: a root's, or `roots` plus a slot one level up. Picked by the
-    seed and the slot alone, so any window takes the whole forest's parents."""
+    seed and the slot alone, so any window takes the whole forest's parents.
+    `internal` -- each level's count of slots with children, but the last's
+    -- fixes which slots those are: each level's first (2.3)."""
     try:
-        return _extension().forest_parents(seed, slots, sizes, roots)
+        return _extension().forest_parents(seed, slots, sizes, roots, internal or [])
     except ValueError as exc:
         raise GenerationError(str(exc)) from exc
 
 
 def forest_window(
-    rows_seed: int, parent_seed: int, sizes: list[int], roots: int, start: int, m: int
+    rows_seed: int,
+    parent_seed: int,
+    sizes: list[int],
+    roots: int,
+    internal: list[int],
+    start: int,
+    m: int,
 ) -> pl.Series:
     """Rows `[start, start + m)` of a forest: each row's child reference
     index, then each row's parent, as one `UInt64` run of `2 * m` --
     `permuted_at` over the rows, then `forest_parents`, in one pass."""
     try:
         return _extension().forest_window(
-            rows_seed, parent_seed, sizes, roots, start, m
+            rows_seed, parent_seed, sizes, roots, internal, start, m
+        )
+    except ValueError as exc:
+        raise GenerationError(str(exc)) from exc
+
+
+def forest_kinds(
+    seed: int,
+    slots: pl.Series,
+    sizes: list[int],
+    internal: list[int],
+    counts: list[int],
+    internal_index: int,
+) -> pl.Series:
+    """Each slot's kind in a forest whose slots with children are fixed by
+    position, as a `UInt32` index into the kind's values: `internal_index`
+    for a slot with children, and the others in exact `counts`, a slot's
+    from its rank among them through a keyed permutation."""
+    try:
+        return _extension().forest_kinds(
+            seed, slots, sizes, internal, counts, internal_index
         )
     except ValueError as exc:
         raise GenerationError(str(exc)) from exc

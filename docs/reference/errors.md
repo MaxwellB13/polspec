@@ -92,6 +92,7 @@ through `report.rows(finding)`; structural ones describe the frame's shape.
 | `hierarchy_multi_parent` | row-level | a reference appears as a child in more than one row, so it has no single ultimate parent; see [Hierarchies](../how-to/hierarchies.md) |
 | `hierarchy_cycle` | row-level | a row's chain of parents never reaches an ultimate parent |
 | `hierarchy_depth` | row-level | a chain is longer than the declared `max_depth`, without being a loop |
+| `hierarchy_kind` | row-level | a child with children of its own is not of the hierarchy's `internal` kind (*since 2.3*) |
 
 ## Drift codes
 

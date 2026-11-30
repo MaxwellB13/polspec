@@ -9,6 +9,24 @@ page promises; before 1.0, a minor version could break any of them.
 
 ## [Unreleased]
 
+### Added
+
+- **Which children have children, fixed by position.** A `Hierarchy`
+  declaring `levels=` or `kind=` gives each level's first
+  `ceil(rows below / branching)` slots a child each, at least, and no
+  other slot any: every node with children has one, and how many there
+  are is known from the declaration. A hierarchy declaring neither keeps
+  2.2's layout, and its seeded output is unchanged.
+- **`Hierarchy(levels=[...])`**: each depth's share of the rows, in
+  place of the geometric levels `branching` gives. Each level holds at
+  least one row, so a chain of exactly `max_depth` still exists.
+- **`Hierarchy(kind=, internal=)`**: a column the hierarchy writes with
+  the links. Every child with children takes `internal`, and the others
+  take the column's values in exact shares of its weights. A new finding,
+  `hierarchy_kind`, reports a child with children of another kind.
+- **Spec files** hold `levels:`, `kind:` and `internal:` under
+  `hierarchy:`, each written only when set; the format stays at version 4.
+
 ### Changed
 
 - **A hierarchy generates faster.** Each row's slot in the forest and its

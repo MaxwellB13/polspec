@@ -135,16 +135,37 @@ def permuted_at(domain: int, seed: int, indices: pl.Series) -> pl.Series:
     `UInt64`: `permuted_indices` at scattered positions."""
 
 def forest_parents(
-    seed: int, slots: pl.Series, sizes: list[int], roots: int
+    seed: int,
+    slots: pl.Series,
+    sizes: list[int],
+    roots: int,
+    internal: list[int] = ...,
 ) -> pl.Series:
     """Each slot's parent in a forest of `sizes` slots per level beneath
     `roots` ultimate parents, as a reference index (`UInt64`)."""
 
 def forest_window(
-    rows_seed: int, parent_seed: int, sizes: list[int], roots: int, start: int, m: int
+    rows_seed: int,
+    parent_seed: int,
+    sizes: list[int],
+    roots: int,
+    internal: list[int],
+    start: int,
+    m: int,
 ) -> pl.Series:
     """Rows `[start, start + m)` of a forest: each row's child reference
     index, then each row's parent, as one `UInt64` run of `2 * m`."""
+
+def forest_kinds(
+    seed: int,
+    slots: pl.Series,
+    sizes: list[int],
+    internal: list[int],
+    counts: list[int],
+    internal_index: int,
+) -> pl.Series:
+    """Each slot's kind in a positional forest, as a `UInt32` index into
+    the kind's values."""
 
 def unique_values_at(plan: ColumnPlan, seed: int, rows: pl.Series) -> pl.Series:
     """What the unique column `plan`, with no nulls, holds at `rows` of the

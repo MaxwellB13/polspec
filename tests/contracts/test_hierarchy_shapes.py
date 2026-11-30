@@ -10,7 +10,9 @@ or an integer reference -- a row count and a seed, and every frame must
 - hold exactly `roots` ultimate parents under the windowed layout (at most
   that many under the whole one, which picks them with replacement);
 - stream as its whole frame, under the windowed layout, at any batch size;
-- hold exactly the damage asked for, whole and streamed.
+- hold exactly the damage asked for, whole and streamed;
+- with `levels` or `kind` (2.3), give each kind its exact share of the
+  children without children, and every child with children `internal`.
 
 *Since 2.2; 2.1's windowed layout was checked on fixed declarations only.*
 """
@@ -62,22 +64,40 @@ def hierarchies(draw: st.DrawFn, layout: str | None = None) -> TableSpec:
         )
     )
     dtype = draw(st.sampled_from([pl.String, pl.Int64]))
+    layout = layout or draw(st.sampled_from(["windowed", "whole"]))
+    positional: dict = {}
+    if layout == "windowed":
+        # 2.3: shares per level, a kind column, both or neither.
+        if draw(st.booleans()):
+            raw = draw(st.lists(st.floats(0.05, 1.0), min_size=depth, max_size=depth))
+            positional["levels"] = [r / sum(raw) for r in raw]
+        if draw(st.booleans()):
+            positional.update(kind="sort", internal="dir")
     hierarchy = Hierarchy(
         child="ref",
         parent="up",
         max_depth=depth,
-        layout=layout or draw(st.sampled_from(["windowed", "whole"])),
+        layout=layout,
         **shape,
+        **positional,
     )
+    weights = draw(st.lists(st.floats(0.0, 1.0), min_size=3, max_size=3))
+    assume(sum(weights) > 0)
     return TableSpec(
         "Drawn",
         {
             "ref": ColSpec(dtype),
             "up": ColSpec(dtype),
             "tag": ColSpec(pl.Int16, nullable=True),
+            "sort": ColSpec(
+                pl.Enum(SORTS), choices=dict(zip(SORTS, weights, strict=True))
+            ),
         },
         hierarchy=hierarchy,
     )
+
+
+SORTS = ["dir", "file", "link"]
 
 
 def _rows(spec: TableSpec) -> st.SearchStrategy[int]:
@@ -155,7 +175,22 @@ def test_a_drawn_hierarchy_has_its_declared_shape(data, seed):
             assert len(roots) == hierarchy.roots
         else:
             assert len(roots) <= hierarchy.roots
+    if hierarchy.kind is not None:
+        _assert_kinds_in_exact_shares(spec, frame)
     validate(spec, frame)
+
+
+def _assert_kinds_in_exact_shares(spec: TableSpec, frame: pl.DataFrame) -> None:
+    """Every child with children is `internal`; the others take each kind
+    within one of its weight's share of them."""
+    has_children = frame["ref"].is_in(frame["up"].implode())
+    assert (frame.filter(has_children)["sort"] == "dir").all()
+    leaves = frame.filter(~has_children)["sort"]
+    weights = spec.columns["sort"].weights
+    assert weights is not None
+    for value, weight in zip(SORTS, weights, strict=True):
+        share = leaves.len() * weight / sum(weights)
+        assert abs((leaves == value).sum() - share) < 1, (value, share)
 
 
 @SETTINGS

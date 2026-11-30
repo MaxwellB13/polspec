@@ -350,6 +350,26 @@ TABLE_CASES: dict[str, TableSpec] = {
             child="child", parent="parent", max_depth=4, layout="whole"
         ),
     ),
+    # 2.3: which children have children fixed by position, levels by share,
+    # and a kind column written with the links.
+    "hierarchy_positional": TableSpec(
+        "H",
+        {
+            "child": ColSpec(pl.String),
+            "parent": ColSpec(pl.String),
+            "kind": ColSpec(
+                pl.Enum(["leaf", "branch"]), choices={"leaf": 0.9, "branch": 0.1}
+            ),
+        },
+        hierarchy=Hierarchy(
+            child="child",
+            parent="parent",
+            max_depth=3,
+            levels=[0.6, 0.3, 0.1],
+            kind="kind",
+            internal="branch",
+        ),
+    ),
     "derived": TableSpec(
         "D",
         {
