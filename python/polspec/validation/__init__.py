@@ -28,6 +28,7 @@ from polspec import frames
 from polspec._options import accepted_options, options_from
 from polspec._text import parse_series, text_parser
 from polspec.errors import ValidationError
+from polspec.foreign_key import key_branches
 from polspec.frames import References, to_lazy
 from polspec.tablespec import (
     SpecLike,
@@ -37,6 +38,7 @@ from polspec.tablespec import (
     resolve_references,
 )
 from polspec.validation.constraints import (
+    Branch,
     Constraint,
     column_constraints,
     foreign_key_findings,
@@ -295,12 +297,19 @@ def _dtype_finding(
 
 def _resolve_foreign_keys(
     spec: TableSpec, references: References
-) -> tuple[list[tuple[Any, pl.LazyFrame | None]], list[Finding]]:
-    """Pairs each key with its parent frame; a key with no parent is a finding."""
+) -> tuple[list[tuple[Any, pl.LazyFrame | None]], list[Finding], dict[str, Branch]]:
+    """Pairs each key -- each polymorphic key's branch too -- with its
+    parent frame; a key with no parent is a finding. The third value names
+    each branch by its key's name."""
     parents = resolve_references(references, to_lazy)
     resolved: list[tuple[Any, pl.LazyFrame | None]] = []
     findings: list[Finding] = []
-    for fk in spec.foreign_keys:
+    branches = {
+        fk.name: Branch(key, value)
+        for key in spec.polymorphic_keys
+        for value, fk in key.branches.items()
+    }
+    for fk in key_branches(spec):
         if fk.references == "self":
             resolved.append((fk, None))
             continue
@@ -320,7 +329,7 @@ def _resolve_foreign_keys(
             )
             continue
         resolved.append((fk, parent))
-    return resolved, findings
+    return resolved, findings, branches
 
 
 @dataclass(frozen=True, slots=True)
@@ -560,11 +569,13 @@ def _cross_frame_findings(
     """What one aggregation cannot settle: foreign keys, which join to a
     parent, and a hierarchy, which walks the frame's own rows."""
     findings: list[Finding] = []
-    if opts.foreign_keys and spec.foreign_keys:
-        resolved, unresolved = _resolve_foreign_keys(spec, references)
+    if opts.foreign_keys and (spec.foreign_keys or spec.polymorphic_keys):
+        resolved, unresolved, branches = _resolve_foreign_keys(spec, references)
         findings.extend(unresolved)
         findings.extend(
-            foreign_key_findings(lf, spec.name, resolved, df_col_names, collect_kwargs)
+            foreign_key_findings(
+                lf, spec.name, resolved, df_col_names, collect_kwargs, branches
+            )
         )
     if opts.hierarchy and spec.hierarchy is not None:
         findings.extend(

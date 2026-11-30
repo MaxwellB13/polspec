@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Literal
 import polars as pl
 
 from polspec.dtypes import map_entries
+from polspec.foreign_key import key_branches
 from polspec.serialization.dtypes import DTYPE_NAMES
 from polspec.spec import field_of
 from polspec.tablespec import TableSpec, as_table_spec
@@ -218,6 +219,8 @@ def _overview_section(spec: TableSpec, doc_title: str) -> list[str]:
         lines.append(f"- **Custom Invariants / Checks:** {len(spec.checks)} check(s)")
     if spec.foreign_keys:
         lines.append(f"- **Foreign Keys:** {len(spec.foreign_keys)} key(s)")
+    if spec.polymorphic_keys:
+        lines.append(f"- **Polymorphic Keys:** {len(spec.polymorphic_keys)} key(s)")
     return lines
 
 
@@ -318,6 +321,7 @@ def _constraints_section(spec: TableSpec) -> list[str]:
         spec.checks
         or spec.unique_together
         or spec.foreign_keys
+        or spec.polymorphic_keys
         or columns_with_rules
         or columns_with_validators
     ):
@@ -345,6 +349,20 @@ def _constraints_section(spec: TableSpec) -> list[str]:
                 f"- **{_code(fk.name)}**: {_code(list(fk.columns))} -> "
                 f"{_code(f'{target}.{list(fk.ref_columns)}')}"
             )
+
+    if spec.polymorphic_keys:
+        lines.extend(["", "### Polymorphic Keys"])
+        for key in spec.polymorphic_keys:
+            lines.append(
+                f"- **{_code(key.name)}**: {_code(key.column)}, by {_code(key.on)}:"
+            )
+            for value, fk in key.targets.items():
+                target = (
+                    "not checked"
+                    if fk is None
+                    else _code(f"{fk.references}.{fk.ref_columns[0]}")
+                )
+                lines.append(f"  - {_code(value)} -> {target}")
 
     if columns_with_rules:
         lines.extend(["", "### Conditional Rules (`ColRule`)"])
@@ -526,7 +544,7 @@ def _entity_lines(spec: TableSpec, entity_name: str) -> list[str]:
     """One `Name { ... }` block: a line per column with its key and notes."""
     unique_count = sum(1 for cs in spec.columns.values() if cs.unique)
     fk_columns: dict[str, ForeignKey] = {}
-    for fk in spec.foreign_keys:
+    for fk in key_branches(spec):
         for col in fk.columns:
             fk_columns.setdefault(col, fk)
 
@@ -615,6 +633,13 @@ def _relationship_lines(spec: TableSpec, entity_name: str) -> list[str]:
         )
         fk_label = fk.name.replace('"', "'") if fk.name else "references"
         lines.append(f'    {target_name} ||--o{{ {entity_name} : "{fk_label}"')
+    # A polymorphic key draws one edge per branch, labelled with its value.
+    for key in spec.polymorphic_keys:
+        for value, fk in key.branches.items():
+            label = f"{key.column} ({key.on}={value})".replace('"', "'")
+            lines.append(
+                f'    {_mermaid_name(fk.references)} ||--o{{ {entity_name} : "{label}"'
+            )
     return lines
 
 

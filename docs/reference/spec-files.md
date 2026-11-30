@@ -101,6 +101,10 @@ Only a check written with `col()` can be written to a file. One over a raw
 | `references` | The referenced spec's name, or `self` |
 | `ref_columns` | A list of the referenced spec's columns, in the same order |
 | `name` | A string; defaults to one derived from the columns and the target |
+| `kind` | `polymorphic` for a `PolymorphicKey`, which takes the keys below instead of `columns`, `references` and `ref_columns` *(2.3)* |
+| `column` | A polymorphic key's column |
+| `on` | The column naming each row's branch |
+| `targets` | Each value of `on`, mapped to `references:` and `ref_column:` (which defaults to `column`), or to `null` for a branch not checked |
 
 ### A hierarchy
 

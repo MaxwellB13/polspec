@@ -30,6 +30,7 @@ from polspec import (
     DriftOptions,
     ForeignKey,
     FrameSpec,
+    PolymorphicKey,
     ProfileOptions,
     TableSpec,
     ValidationOptions,
@@ -120,7 +121,9 @@ def _type_checking_init(cls: type) -> ast.FunctionDef:
 
 
 @pytest.mark.parametrize(
-    "cls", [ColSpec, Check, ForeignKey, TableSpec], ids=lambda c: c.__name__
+    "cls",
+    [ColSpec, Check, ForeignKey, PolymorphicKey, TableSpec],
+    ids=lambda c: c.__name__,
 )
 def test_the_declared_constructor_matches_the_fields(cls):
     """`ColSpec`, `Check`, `ForeignKey` and `TableSpec` annotate their fields with what an

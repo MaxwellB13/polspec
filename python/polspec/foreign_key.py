@@ -9,7 +9,7 @@ Internal: not part of the public API.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -167,3 +167,196 @@ def bound_to(fk: ForeignKey, target: TableSpec) -> ForeignKey:
     bound = dataclasses.replace(fk)
     object.__setattr__(bound, "target", target)
     return bound
+
+
+def default_polymorphic_name(column: str, on: str) -> str:
+    return f"pk_{column}__{on}"
+
+
+@dataclass(eq=False, frozen=True, slots=True)
+class PolymorphicKey:
+    """Declares a column whose values are keys of one of several tables, the
+    table named by another column of the row: an `item_id` that is a
+    document's id where `item_kind` is `"document"`, and an image's where it
+    is `"image"`. *Added in 2.3.*
+
+    Declared in `__foreign_keys__` beside the `ForeignKey`s, and held on the
+    spec as `polymorphic_keys`.
+
+    Parameters
+    ----------
+    column : str
+        The local column holding the keys.
+    on : str
+        The column naming each row's branch. Its values are a finite set --
+        `choices`, an `Enum`, a `Boolean` -- and each has an entry in
+        `targets`.
+    targets : Mapping[value, target | None]
+        For each value of `on`, the column the row's key is one of:
+        `(Spec, "column")`, with the spec given as a `FrameSpec`, a
+        `TableSpec` or its name, or a spec alone for a column of the same
+        name. `None` for a branch whose table is not modelled: its rows'
+        keys are not checked.
+    name : str | None, optional
+        A human-readable identifier. Defaults to one derived from `column`
+        and `on`.
+
+    Notes
+    -----
+    Each branch is checked as a `ForeignKey` over the rows of its value,
+    with a `foreign_key` finding of its own; a row whose `column` or `on`
+    is null is exempt.
+
+    Examples
+    --------
+    >>> class Document(FrameSpec):
+    ...     doc_id = ColSpec(pl.String, unique=True)
+    >>> class Image(FrameSpec):
+    ...     image_id = ColSpec(pl.String, unique=True)
+    >>> class Attachment(FrameSpec):
+    ...     item_kind = ColSpec(pl.Enum(["document", "image", "link"]))
+    ...     item_id = ColSpec(pl.String)
+    ...     __foreign_keys__ = [
+    ...         PolymorphicKey("item_id", on="item_kind", targets={
+    ...             "document": (Document, "doc_id"),
+    ...             "image": (Image, "image_id"),
+    ...             "link": None,
+    ...         }),
+    ...     ]
+    """
+
+    column: str
+    _: KW_ONLY
+    on: str
+    # Each value of `on` and its branch, normalised to a one-column
+    # `ForeignKey` -- or None, unconstrained.
+    targets: Mapping[Any, ForeignKey | None]
+    name: str = FILLED_IN
+
+    if TYPE_CHECKING:
+
+        def __init__(
+            self,
+            column: str,
+            *,
+            on: str,
+            targets: Mapping[Any, Any],
+            name: str | None = None,
+        ) -> None: ...
+
+    def __post_init__(self) -> None:
+        from polspec._frozen import FrozenDict
+
+        for label, value in (("column", self.column), ("on", self.on)):
+            if not isinstance(value, str) or not value:
+                raise SpecError(
+                    f"PolymorphicKey.{label} must be a column name, got {value!r}"
+                )
+        if self.column == self.on:
+            raise SpecError(
+                f"PolymorphicKey on {self.column!r} names its branch by the "
+                "same column: on= is another column of the row."
+            )
+        name: Any = self.name
+        if name is None:
+            name = default_polymorphic_name(self.column, self.on)
+        elif not isinstance(name, str) or not name:
+            raise SpecError(f"PolymorphicKey.name must be a string, got {name!r}")
+        object.__setattr__(self, "name", name)
+        given: Any = self.targets
+        if not isinstance(given, Mapping) or not given:
+            raise SpecError(
+                "PolymorphicKey.targets must map each value of "
+                f"{self.on!r} to a target or None, got {given!r}"
+            )
+        branches: dict[Any, ForeignKey | None] = {}
+        for value, target in given.items():
+            branches[value] = self._branch(value, target, name)
+        object.__setattr__(self, "targets", FrozenDict(branches))
+
+    def _branch(self, value: Any, target: Any, name: str) -> ForeignKey | None:
+        if target is None or isinstance(target, ForeignKey):
+            if isinstance(target, ForeignKey) and target.columns != (self.column,):
+                raise SpecError(
+                    f"PolymorphicKey {name!r}: the branch {value!r} keys "
+                    f"{list(target.columns)}, not {self.column!r}"
+                )
+            return target
+        if isinstance(target, tuple):
+            if len(target) != 2 or not isinstance(target[1], str):
+                raise SpecError(
+                    f"PolymorphicKey {name!r}: the branch {value!r} is "
+                    f"{target!r}; a target is (spec, 'column'), a spec, or None"
+                )
+            references, ref_column = target
+        else:
+            references, ref_column = target, self.column
+        if references == "self":
+            raise SpecError(
+                f"PolymorphicKey {name!r}: the branch {value!r} points at this "
+                "spec's own rows, which a polymorphic key does not."
+            )
+        return ForeignKey(
+            self.column,
+            references=references,
+            ref_columns=ref_column,
+            name=f"{name}:{value}",
+        )
+
+    @property
+    def branches(self) -> dict[Any, ForeignKey]:
+        """Each value of `on` with a target, and its branch as a one-column
+        `ForeignKey` over the rows of that value."""
+        return {v: fk for v, fk in self.targets.items() if fk is not None}
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, PolymorphicKey):
+            return False
+        return (
+            self.name == other.name
+            and self.column == other.column
+            and self.on == other.on
+            and list(self.targets.items()) == list(other.targets.items())
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.name, self.column, self.on, tuple(self.targets)))
+
+    def __repr__(self) -> str:
+        targets = ", ".join(
+            f"{v!r}: {None if fk is None else (fk.references, fk.ref_columns[0])!r}"
+            for v, fk in self.targets.items()
+        )
+        return (
+            f"PolymorphicKey({self.column!r}, on={self.on!r}, "
+            f"targets={{{targets}}}, name={self.name!r})"
+        )
+
+
+def bound_branches(
+    key: PolymorphicKey, targets: Mapping[str, TableSpec]
+) -> PolymorphicKey:
+    """`key` with each branch's target resolved from `targets`, by name:
+    what a registry does for keys that name their parents."""
+    bound = dataclasses.replace(key)
+    branches = {
+        value: (
+            fk
+            if fk is None or fk.references not in targets
+            else bound_to(fk, targets[fk.references])
+        )
+        for value, fk in key.targets.items()
+    }
+    from polspec._frozen import FrozenDict
+
+    object.__setattr__(bound, "targets", FrozenDict(branches))
+    return bound
+
+
+def key_branches(spec: TableSpec) -> list[ForeignKey]:
+    """Every one-target key `spec` declares: its foreign keys, then each
+    polymorphic key's branches -- what points at another table."""
+    return [
+        *spec.foreign_keys,
+        *(fk for key in spec.polymorphic_keys for fk in key.branches.values()),
+    ]

@@ -29,7 +29,12 @@ from polspec.domain import Domain
 from polspec.dtypes import map_parts
 from polspec.errors import SpecError
 from polspec.expr import root_names
-from polspec.foreign_key import ForeignKey, default_fk_name
+from polspec.foreign_key import (
+    ForeignKey,
+    PolymorphicKey,
+    default_fk_name,
+    default_polymorphic_name,
+)
 from polspec.hierarchy import Hierarchy
 from polspec.pass_order import ordered_passes, passes_of
 from polspec.spec import ColSpec, check_description, column_kind, is_dtype
@@ -313,8 +318,12 @@ class TableSpec:
         Multi-column invariants; see `FrameSpec.__checks__`.
     unique_together : Sequence[Sequence[str]]
         Composite unique keys. A single group may be given as a flat list.
-    foreign_keys : Sequence[ForeignKey]
-        Referential-integrity constraints.
+    foreign_keys : Sequence[ForeignKey | PolymorphicKey]
+        Referential-integrity constraints. A `PolymorphicKey` given here is
+        held in `polymorphic_keys`.
+    polymorphic_keys : Sequence[PolymorphicKey]
+        Columns whose keys are another table's, the table named by another
+        column of the row. *Added in 2.3.*
     hierarchy : Hierarchy | None
         Declares two columns as a parent/child edge list; see `Hierarchy`.
     order_by : Sequence[str]
@@ -367,6 +376,7 @@ class TableSpec:
     unique_together: Sequence[Sequence[str]] = ()
     foreign_keys: Sequence[ForeignKey] = ()
     hierarchy: Hierarchy | None = None
+    polymorphic_keys: Sequence[PolymorphicKey] = ()
     # What an instance holds, normalised; what the constructor accepts is
     # spelled out in the `__init__` below, which exists only for type
     # checkers.
@@ -387,8 +397,9 @@ class TableSpec:
             rows: Bound[int] | tuple[int | None, int | None] | None = None,
             checks: Sequence[Check] = (),
             unique_together: Sequence[Sequence[str]] = (),
-            foreign_keys: Sequence[ForeignKey] = (),
+            foreign_keys: Sequence[ForeignKey | PolymorphicKey] = (),
             hierarchy: Hierarchy | None = None,
+            polymorphic_keys: Sequence[PolymorphicKey] = (),
             order_by: str | Sequence[str] = (),
             descending: bool | Sequence[bool] = False,
             order: Literal["sorted", "drawn"] = "sorted",
@@ -433,10 +444,26 @@ class TableSpec:
         object.__setattr__(
             self, "unique_together", parse_unique_together(self.unique_together)
         )
+        # A polymorphic key is declared beside the foreign keys, and held
+        # apart from them: every reader of `foreign_keys` meets one kind.
+        declared = tuple(self.foreign_keys)
+        polymorphic = (
+            *self.polymorphic_keys,
+            *(k for k in declared if isinstance(k, PolymorphicKey)),
+        )
         object.__setattr__(
             self,
             "foreign_keys",
-            _dedupe(tuple(self.foreign_keys), ForeignKey, "foreign_keys"),
+            _dedupe(
+                tuple(k for k in declared if not isinstance(k, PolymorphicKey)),
+                ForeignKey,
+                "foreign_keys",
+            ),
+        )
+        object.__setattr__(
+            self,
+            "polymorphic_keys",
+            _dedupe(polymorphic, PolymorphicKey, "polymorphic_keys"),
         )
         order_by, descending = parse_order(self.order_by, self.descending)
         object.__setattr__(self, "order_by", order_by)
@@ -449,6 +476,7 @@ class TableSpec:
         self._validate_unique_together()
         self._validate_checks()
         self._validate_foreign_keys()
+        self._validate_polymorphic_keys()
         self._validate_hierarchy()
         self._validate_order()
         self._validate_pass_order()
@@ -647,59 +675,119 @@ class TableSpec:
                     "ForeignKey a distinct name."
                 )
             seen[fk.name] = fk
+            self._validate_key(fk)
 
-            for col in fk.columns:
-                if col not in self.columns:
-                    raise SpecError(
-                        f"ForeignKey {fk.name!r} on {self.name!r} references "
-                        f"unknown local column {col!r}"
-                    )
+    def _validate_key(self, fk: ForeignKey) -> None:
+        """One key's columns and its target's, when the target is known:
+        a `ForeignKey`, or a branch of a `PolymorphicKey`."""
+        for col in fk.columns:
+            if col not in self.columns:
+                raise SpecError(
+                    f"ForeignKey {fk.name!r} on {self.name!r} references "
+                    f"unknown local column {col!r}"
+                )
 
-            target = self._resolve_target(fk)
-            if target is None:
-                # A name with no spec behind it yet (a key read from a file).
-                # The registry resolves and checks it later.
-                continue
-            target_name = "self" if fk.references == "self" else target.name
-            for ref_col in fk.ref_columns:
-                if ref_col not in target.columns:
-                    raise SpecError(
-                        f"ForeignKey {fk.name!r} on {self.name!r} references "
-                        f"unknown column {ref_col!r} on {target_name!r}"
-                    )
-            for col, ref_col in zip(fk.columns, fk.ref_columns, strict=True):
-                local_kind = _fk_kind_bucket(column_kind(self.columns[col].dtype))
-                ref_kind = _fk_kind_bucket(column_kind(target.columns[ref_col].dtype))
-                if local_kind != ref_kind:
-                    raise SpecError(
-                        f"ForeignKey {fk.name!r} on {self.name!r}: column "
-                        f"{col!r} ({self.columns[col].dtype}) is not "
-                        f"dtype-compatible with referenced column {ref_col!r} "
-                        f"({target.columns[ref_col].dtype}) on {target_name!r}"
-                    )
-                local_domain = Domain.of(self.columns[col])
-                conflict = local_domain.rejects(Domain.of(target.columns[ref_col]))
-                if conflict is not None:
-                    raise SpecError(
-                        f"ForeignKey {fk.name!r} on {self.name!r}: column "
-                        f"{col!r} is declared {local_domain}, but the key fills "
-                        f"it with values from {ref_col!r} on {target_name!r}, "
-                        f"where {conflict}. A foreign key overwrites its column "
-                        "with the parent's values, so widen or drop this "
-                        "column's own bounds/choices, or narrow the parent's."
-                    )
-                # NaN is not a value, so `Domain` says nothing of it; but a
-                # parent that holds NaN hands its NaN keys to the child, which
-                # then fails its own `nan` claim.
-                parent_nan = target.columns[ref_col].nan_probability
-                if parent_nan and not self.columns[col].nan_probability:
-                    raise SpecError(
-                        f"ForeignKey {fk.name!r} on {self.name!r}: column "
-                        f"{col!r} declares no NaN, but the key fills it from "
-                        f"{ref_col!r} on {target_name!r}, which declares "
-                        f"nan_probability={parent_nan}. Declare nan_probability "
-                        "on this column too, or drop the parent's."
-                    )
+        target = self._resolve_target(fk)
+        if target is None:
+            # A name with no spec behind it yet (a key read from a file).
+            # The registry resolves and checks it later.
+            return
+        target_name = "self" if fk.references == "self" else target.name
+        for ref_col in fk.ref_columns:
+            if ref_col not in target.columns:
+                raise SpecError(
+                    f"ForeignKey {fk.name!r} on {self.name!r} references "
+                    f"unknown column {ref_col!r} on {target_name!r}"
+                )
+        for col, ref_col in zip(fk.columns, fk.ref_columns, strict=True):
+            local_kind = _fk_kind_bucket(column_kind(self.columns[col].dtype))
+            ref_kind = _fk_kind_bucket(column_kind(target.columns[ref_col].dtype))
+            if local_kind != ref_kind:
+                raise SpecError(
+                    f"ForeignKey {fk.name!r} on {self.name!r}: column "
+                    f"{col!r} ({self.columns[col].dtype}) is not "
+                    f"dtype-compatible with referenced column {ref_col!r} "
+                    f"({target.columns[ref_col].dtype}) on {target_name!r}"
+                )
+            local_domain = Domain.of(self.columns[col])
+            conflict = local_domain.rejects(Domain.of(target.columns[ref_col]))
+            if conflict is not None:
+                raise SpecError(
+                    f"ForeignKey {fk.name!r} on {self.name!r}: column "
+                    f"{col!r} is declared {local_domain}, but the key fills "
+                    f"it with values from {ref_col!r} on {target_name!r}, "
+                    f"where {conflict}. A foreign key overwrites its column "
+                    "with the parent's values, so widen or drop this "
+                    "column's own bounds/choices, or narrow the parent's."
+                )
+            # NaN is not a value, so `Domain` says nothing of it; but a
+            # parent that holds NaN hands its NaN keys to the child, which
+            # then fails its own `nan` claim.
+            parent_nan = target.columns[ref_col].nan_probability
+            if parent_nan and not self.columns[col].nan_probability:
+                raise SpecError(
+                    f"ForeignKey {fk.name!r} on {self.name!r}: column "
+                    f"{col!r} declares no NaN, but the key fills it from "
+                    f"{ref_col!r} on {target_name!r}, which declares "
+                    f"nan_probability={parent_nan}. Declare nan_probability "
+                    "on this column too, or drop the parent's."
+                )
+
+    def _validate_polymorphic_keys(self) -> None:
+        """Each `PolymorphicKey`: its columns are the spec's, `on` holds a
+        finite set of values each with an entry and none without one, each
+        branch is a key `_validate_key` accepts, and nothing else writes
+        the key's column."""
+        taken = {fk.name for fk in self.foreign_keys}
+        written = {c for fk in self.foreign_keys for c in fk.columns}
+        if self.hierarchy is not None:
+            written |= set(self.hierarchy.columns)
+        for key in self.polymorphic_keys:
+            label = f"PolymorphicKey {key.name!r} on {self.name}"
+            if key.name in taken:
+                raise SpecError(f"{label} has the name of another key on it.")
+            taken.add(key.name)
+            for column in (key.column, key.on):
+                if column not in self.columns:
+                    raise SpecError(f"{label} references unknown column {column!r}")
+            values = Domain.of(self.columns[key.on]).values
+            if values is None and self.columns[key.on].dtype == pl.Boolean:
+                values = (False, True)
+            if values is None:
+                raise SpecError(
+                    f"{label} names its branch by {key.on!r}, which has no finite "
+                    "set of values: declare its choices, or an Enum or Boolean "
+                    "dtype."
+                )
+            declared = list(values)
+            missing = [v for v in declared if v not in key.targets]
+            if missing:
+                raise SpecError(
+                    f"{label} has no entry for {missing}, value(s) {key.on!r} "
+                    "takes. Give each a target, or None for a table not "
+                    "modelled yet."
+                )
+            extra = [v for v in key.targets if v not in declared]
+            if extra:
+                raise SpecError(
+                    f"{label} has an entry for {extra}, which {key.on!r} never "
+                    f"takes: its values are {declared}."
+                )
+            column = self.columns[key.column]
+            problem = None
+            if key.column in written:
+                problem = "a foreign key or the hierarchy writes it"
+            elif column.rules:
+                problem = "it carries rules"
+            elif column.derive is not None:
+                problem = "it is derived"
+            if problem is not None:
+                raise SpecError(
+                    f"{label} keys {key.column!r}, but {problem}. Drop one of the two."
+                )
+            written.add(key.column)
+            for fk in key.branches.values():
+                self._validate_key(fk)
 
     def _validate_hierarchy(self) -> None:
         """Rejects a hierarchy that cannot be built over these columns.
@@ -837,6 +925,12 @@ class TableSpec:
         """
         ordered_passes(self)
 
+    @property
+    def declared_keys(self) -> tuple[ForeignKey | PolymorphicKey, ...]:
+        """Every key as `__foreign_keys__` declares them: the foreign keys,
+        then the polymorphic keys. *Added in 2.3.*"""
+        return (*self.foreign_keys, *self.polymorphic_keys)
+
     def _resolve_target(self, fk: ForeignKey) -> TableSpec | None:
         """The spec a foreign key points at.
 
@@ -905,6 +999,7 @@ class TableSpec:
             and self.checks == other.checks
             and self.unique_together == other.unique_together
             and self.foreign_keys == other.foreign_keys
+            and self.polymorphic_keys == other.polymorphic_keys
             and self.hierarchy == other.hierarchy
             and self.order_by == other.order_by
             and self.descending == other.descending
@@ -1048,8 +1143,11 @@ class TableSpec:
         """A copy of this spec with `checks` added to the ones it has."""
         return dataclasses.replace(self, checks=(*self.checks, *checks))
 
-    def with_foreign_keys(self, *foreign_keys: ForeignKey) -> TableSpec:
-        """A copy of this spec with `foreign_keys` added to the ones it has."""
+    def with_foreign_keys(
+        self, *foreign_keys: ForeignKey | PolymorphicKey
+    ) -> TableSpec:
+        """A copy of this spec with `foreign_keys` -- and polymorphic keys --
+        added to the ones it has."""
         return dataclasses.replace(
             self, foreign_keys=(*self.foreign_keys, *foreign_keys)
         )
@@ -1102,6 +1200,9 @@ class TableSpec:
             ),
             "foreign_keys": tuple(
                 fk for fk in self.foreign_keys if not dropped & set(fk.columns)
+            ),
+            "polymorphic_keys": tuple(
+                k for k in self.polymorphic_keys if not dropped & {k.column, k.on}
             ),
             "hierarchy": _hierarchy_without(self.hierarchy, dropped),
             **(
@@ -1188,6 +1289,25 @@ class TableSpec:
                     name=fk.name if keep_name else None,
                 )
             )
+        polymorphic_keys = []
+        for key in self.polymorphic_keys:
+            keep_name = key.name != default_polymorphic_name(key.column, key.on)
+            polymorphic_keys.append(
+                PolymorphicKey(
+                    new_name(key.column),
+                    on=new_name(key.on),
+                    targets={
+                        value: None
+                        if fk is None
+                        else (
+                            fk.target if fk.target is not None else fk.references,
+                            fk.ref_columns[0],
+                        )
+                        for value, fk in key.targets.items()
+                    },
+                    name=key.name if keep_name else None,
+                )
+            )
         hierarchy = self.hierarchy
         if hierarchy is not None:
             hierarchy = dataclasses.replace(
@@ -1206,6 +1326,7 @@ class TableSpec:
                 tuple(new_name(c) for c in g) for g in self.unique_together
             ),
             foreign_keys=tuple(foreign_keys),
+            polymorphic_keys=tuple(polymorphic_keys),
             hierarchy=hierarchy,
             order_by=tuple(new_name(c) for c in self.order_by),
         )

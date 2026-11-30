@@ -23,6 +23,7 @@ from polspec.cli._specs import (
     _snake_case,
 )
 from polspec.errors import CliError, PolspecError
+from polspec.foreign_key import key_branches
 from polspec.generation.engine import pattern_generation
 from polspec.spec import distinct_values
 
@@ -114,7 +115,7 @@ def _parents_in_order(
     seen: set[str] = set()
 
     def visit(cls: type[FrameSpec]) -> bool:
-        for fk in cls.spec.foreign_keys:
+        for fk in key_branches(cls.spec):
             if fk.references == "self" or fk.references in seen:
                 continue
             if fk.references not in loaded:
@@ -131,7 +132,7 @@ def _parents_in_order(
 
 def _has_parents(spec_cls: type[FrameSpec]) -> bool:
     """Whether `spec_cls` has foreign keys into other specs."""
-    return any(fk.references != "self" for fk in spec_cls.spec.foreign_keys)
+    return any(fk.references != "self" for fk in key_branches(spec_cls.spec))
 
 
 def _render_test_case(
@@ -150,7 +151,7 @@ def _render_test_case(
         missing = sorted(
             {
                 fk.references
-                for fk in spec_cls.spec.foreign_keys
+                for fk in key_branches(spec_cls.spec)
                 if fk.references != "self" and fk.references not in loaded
             }
         )

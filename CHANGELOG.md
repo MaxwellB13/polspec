@@ -36,8 +36,25 @@ page promises; before 1.0, a minor version could break any of them.
   leaves the column to its declaration, as for any key. `cycles=` and
   `self_references=` beside a parent key alone are refused, since they
   would point a parent at a node its parent cannot hold.
+- **`PolymorphicKey(column, on=, targets=)`**: a column holding a key of
+  one of several tables, the table named by another column of the row --
+  an `item_id` that is a document's id where `item_kind` is `"document"`
+  and an image's where it is `"image"`. Declared in `__foreign_keys__` and
+  held as `TableSpec.polymorphic_keys`. `on` holds a finite set of values
+  (`choices`, an `Enum`, a `Boolean`), each with a target `(Spec,
+  "column")` or `None` for a table not modelled yet; a value without an
+  entry, or an entry for no value, is refused. Validation checks each
+  branch over its own rows as a foreign key, one `foreign_key` finding a
+  branch whose `details` name it; a `None` branch is not checked. A
+  registry generates every branch's table first and binds and checks a
+  branch named by a string, `to_markdown` lists the branches,
+  `to_mermaid` draws an edge a branch, and `diff` reports a branch added,
+  removed or retargeted. Generation fills the column in a later release
+  of 2.3's work; for now it is drawn from its declaration.
 - **Spec files** hold `levels:`, `kind:` and `internal:` under
-  `hierarchy:`, each written only when set; the format stays at version 4.
+  `hierarchy:`, and a polymorphic key as an entry of `foreign_keys:` with
+  `kind: polymorphic`, `column:`, `on:` and `targets:`, each written only
+  when used; the format stays at version 4.
 
 ### Changed
 

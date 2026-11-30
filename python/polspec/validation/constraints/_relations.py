@@ -6,7 +6,7 @@ their own anti-join rather than a share of the single pass, and a
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -16,7 +16,7 @@ from polspec import frames
 from polspec.validation.report import Finding, FindingCode, RowsWhere
 
 if TYPE_CHECKING:
-    from polspec.foreign_key import ForeignKey
+    from polspec.foreign_key import ForeignKey, PolymorphicKey
     from polspec.hierarchy import Hierarchy
 
 from polspec.validation.constraints._base import MAX_SAMPLES, Constraint
@@ -49,22 +49,44 @@ class Orphans:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class Branch:
+    """A branch of a `PolymorphicKey`: the key, and the value of its `on`
+    column whose rows the branch's `ForeignKey` holds to its target."""
+
+    key: PolymorphicKey
+    value: Any
+
+    def rows(self) -> pl.Expr:
+        return frames.column(self.key.on) == pl.lit(self.value)
+
+    def label(self) -> str:
+        return f"{self.key.on}={self.value!r}"
+
+
 def foreign_key_findings(
     lf: pl.LazyFrame,
     schema_name: str,
     foreign_keys: Sequence[tuple[ForeignKey, pl.LazyFrame | None]],
     df_col_names: Sequence[str],
     collect_kwargs: dict[str, Any],
+    branches: Mapping[str, Branch] | None = None,
 ) -> list[Finding]:
     """Each foreign key's finding: a referenced column the parent lacks, or
     the rows whose key no parent row holds -- every key's count collected
-    at once."""
+    at once. A key named in `branches` is a polymorphic key's branch, held
+    to its target over its value's rows alone."""
     findings: list[Finding] = []
-    pending: list[tuple[ForeignKey, pl.LazyFrame | None, pl.LazyFrame, Any]] = []
+    pending: list[
+        tuple[ForeignKey, pl.LazyFrame | None, pl.LazyFrame, Any, Branch | None]
+    ] = []
     local_schema = lf.collect_schema()
+    branches = branches or {}
 
     for fk, target_lf in foreign_keys:
-        if not all(c in df_col_names for c in fk.columns):
+        branch = branches.get(fk.name)
+        needs = [*fk.columns, *([] if branch is None else [branch.key.on])]
+        if not all(c in df_col_names for c in needs):
             continue  # already reported through missing_cols handling
         parent_lf = target_lf if target_lf is not None else lf
         parent_schema = parent_lf.collect_schema()
@@ -72,14 +94,18 @@ def foreign_key_findings(
         if missing_ref:
             findings.append(_missing_reference(fk, schema_name, missing_ref))
             continue
-        stats, orphans_of = _orphans(lf, local_schema, fk, parent_lf, parent_schema)
-        pending.append((fk, target_lf, stats, orphans_of))
+        stats, orphans_of = _orphans(
+            lf, local_schema, fk, parent_lf, parent_schema, branch
+        )
+        pending.append((fk, target_lf, stats, orphans_of, branch))
 
     if pending:
         results = pl.collect_all([p[2] for p in pending], **collect_kwargs)
-        for (fk, target_lf, _, orphans_of), stats in zip(pending, results, strict=True):
+        for (fk, target_lf, _, orphans_of, branch), stats in zip(
+            pending, results, strict=True
+        ):
             if stats["cnt"][0]:
-                findings.append(_orphaned(fk, target_lf, stats, orphans_of))
+                findings.append(_orphaned(fk, target_lf, stats, orphans_of, branch))
     return findings
 
 
@@ -104,9 +130,11 @@ def _orphans(
     fk: ForeignKey,
     parent_lf: pl.LazyFrame,
     parent_schema: pl.Schema,
+    branch: Branch | None = None,
 ) -> tuple[pl.LazyFrame, Orphans]:
     """The count and samples of `lf`'s rows whose key no parent row holds,
-    as a query to collect, and the `Orphans` that locates them."""
+    as a query to collect, and the `Orphans` that locates them -- among a
+    branch's rows alone, for a polymorphic key's."""
     local_cols, ref_cols = list(fk.columns), list(fk.ref_columns)
     key_expr = (
         frames.column(local_cols[0])
@@ -118,6 +146,8 @@ def _orphans(
         if len(local_cols) == 1
         else pl.all_horizontal([frames.column(c).is_not_null() for c in local_cols])
     )
+    if branch is not None:
+        present = present & branch.rows()
     # A key may legitimately span dtypes -- a String column referencing
     # an Enum primary key, which declaration allows and generation
     # handles -- and a join across the two would raise instead. Casting
@@ -145,7 +175,8 @@ def _orphans(
     ).unique()
 
     orphans_of = Orphans(present, parent_keys, tuple(local_cols), tuple(keys))
-    stats = orphans_of(lf.select(frames.columns(local_cols))).select(
+    read = [*local_cols, *([] if branch is None else [branch.key.on])]
+    stats = orphans_of(lf.select(frames.columns(read))).select(
         pl.len().alias("cnt"),
         key_expr.unique(maintain_order=True)
         .head(MAX_SAMPLES)
@@ -160,12 +191,34 @@ def _orphaned(
     target_lf: pl.LazyFrame | None,
     stats: pl.DataFrame,
     orphans_of: Orphans,
+    branch: Branch | None = None,
 ) -> Finding:
     count = stats["cnt"][0]
     raw_samples = stats["samples"][0]
     samples = list(raw_samples) if raw_samples is not None else []
     target_label = "self" if target_lf is None else fk.references
     local_cols, ref_cols = list(fk.columns), list(fk.ref_columns)
+    if branch is not None:
+        return Finding(
+            code="foreign_key",
+            key=f"fk:{fk.name}",
+            message=(
+                f"PolymorphicKey '{branch.key.name}' violated: {local_cols[0]} -> "
+                f"{target_label}.{ref_cols[0]} ({branch.label()}): {count} "
+                f"row(s) missing. Violating samples: {samples}"
+            ),
+            columns=(local_cols[0], branch.key.on),
+            count=int(count),
+            samples=tuple(samples),
+            details={
+                "target": target_label,
+                "ref_columns": ref_cols,
+                "key": branch.key.name,
+                "on": branch.key.on,
+                "value": branch.value,
+            },
+            _locate=orphans_of,
+        )
     return Finding(
         code="foreign_key",
         key=f"fk:{fk.name}",

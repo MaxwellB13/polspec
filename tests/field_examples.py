@@ -12,7 +12,16 @@ from __future__ import annotations
 import dataclasses
 
 import polars as pl
-from polspec import Check, ColRule, ColSpec, ForeignKey, Hierarchy, TableSpec, col
+from polspec import (
+    Check,
+    ColRule,
+    ColSpec,
+    ForeignKey,
+    Hierarchy,
+    PolymorphicKey,
+    TableSpec,
+    col,
+)
 
 _RULE = ColRule(when=col("x") > 5, choices=[1, 2])
 
@@ -127,6 +136,27 @@ def _keyed(**changes) -> TableSpec:
     return _BASE.with_foreign_keys(ForeignKey(**given))
 
 
+_ITEMS = TableSpec(
+    "Items",
+    {
+        "kind": ColSpec(pl.Enum(["doc", "img"])),
+        "kind2": ColSpec(pl.Enum(["doc", "img"])),
+        "ref": ColSpec(pl.String),
+        "ref2": ColSpec(pl.String),
+    },
+)
+
+
+def _polymorphic(**changes) -> TableSpec:
+    given = {
+        "column": "ref",
+        "on": "kind",
+        "targets": {"doc": ("Docs", "id"), "img": None},
+        **changes,
+    }
+    return _ITEMS.with_foreign_keys(PolymorphicKey(**given))
+
+
 # Each field of the table and of what it holds, as a spec without it and a
 # spec with it.
 TABLE_FIELDS: dict[type, dict[str, tuple[TableSpec, TableSpec]]] = {
@@ -139,6 +169,7 @@ TABLE_FIELDS: dict[type, dict[str, tuple[TableSpec, TableSpec]]] = {
         "unique_together": (_BASE, _BASE.with_unique_together(("a", "b"))),
         "foreign_keys": (_BASE, _BASE.with_foreign_keys(_KEY)),
         "hierarchy": (_tree().with_hierarchy(None), _tree()),
+        "polymorphic_keys": (_ITEMS, _polymorphic()),
         "order_by": (_BASE, _BASE.with_order_by("a")),
         "descending": (
             _BASE.with_order_by("a"),
@@ -168,6 +199,15 @@ TABLE_FIELDS: dict[type, dict[str, tuple[TableSpec, TableSpec]]] = {
         "references": (_keyed(references="Owners"), _keyed(references="Parents")),
         "ref_columns": (_keyed(), _keyed(ref_columns="id2")),
         "name": (_keyed(), _keyed(name="up")),
+    },
+    PolymorphicKey: {
+        "column": (_polymorphic(), _polymorphic(column="ref2")),
+        "on": (_polymorphic(), _polymorphic(on="kind2")),
+        "targets": (
+            _polymorphic(),
+            _polymorphic(targets={"doc": ("Docs", "id"), "img": ("Imgs", "id")}),
+        ),
+        "name": (_polymorphic(), _polymorphic(name="item")),
     },
     Hierarchy: {
         "child": (_tree(), _tree(child="other")),

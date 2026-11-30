@@ -15,6 +15,10 @@ A spec is a `TableSpec`: an immutable record of columns and constraints.
 
 ::: polspec.ForeignKey
 
+## PolymorphicKey
+
+::: polspec.PolymorphicKey
+
 ## Hierarchy
 
 ::: polspec.Hierarchy

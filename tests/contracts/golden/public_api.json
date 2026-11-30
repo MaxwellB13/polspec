@@ -19,6 +19,7 @@
   "Hierarchy",
   "MultiValidationError",
   "PolspecError",
+  "PolymorphicKey",
   "Pred",
   "ProfileOptions",
   "Registry",

@@ -33,7 +33,7 @@ from polspec._removed import removed, renamed_keywords
 from polspec.catspec import CatSpec
 from polspec.checks import Check, DeclaredCheck
 from polspec.errors import SpecError
-from polspec.foreign_key import ForeignKey
+from polspec.foreign_key import ForeignKey, PolymorphicKey
 from polspec.hierarchy import Hierarchy
 from polspec.rules import ColRule
 from polspec.spec import ColSpec, is_dtype
@@ -64,31 +64,33 @@ def _is_declaration_value(value: Any) -> bool:
     )
 
 
-def _pop_declaration[T](
-    ns: dict[str, Any], names: tuple[str, ...], kind: type[T]
-) -> list[T]:
+def _pop_declaration(
+    ns: dict[str, Any], names: tuple[str, ...], kind: type | tuple[type, ...]
+) -> list[Any]:
     """Removes `__checks__`/`checks`-style declarations from a namespace.
 
     Accepts a single instance or a sequence of them, under either spelling.
     """
-    out: list[T] = []
+    kinds = kind if isinstance(kind, tuple) else (kind,)
+    label = " or ".join(k.__name__ for k in kinds)
+    out: list[Any] = []
     for attr in names:
         if attr not in ns or not _is_declaration_value(ns[attr]):
             continue
         value = ns.pop(attr)
-        if isinstance(value, kind):
-            items: Sequence[T] = [value]
+        if isinstance(value, kinds):
+            items: Sequence[Any] = [value]
         elif isinstance(value, Sequence) and not isinstance(value, str):
             items = value
         else:
             raise SpecError(
-                f"{names[0]} must be a {kind.__name__} or sequence of "
-                f"{kind.__name__} instances, got {type(value).__name__}"
+                f"{names[0]} must be a {label} or sequence of {label} "
+                f"instances, got {type(value).__name__}"
             )
         for item in items:
-            if not isinstance(item, kind):
+            if not isinstance(item, kinds):
                 raise SpecError(
-                    f"Items in {names[0]} must be {kind.__name__} instances, got "
+                    f"Items in {names[0]} must be {label} instances, got "
                     f"{type(item).__name__}"
                 )
             if item not in out:
@@ -183,6 +185,7 @@ _BELONGS = (
     (ColRule, "a ColSpec's rules=[...]"),
     (Check, "__checks__"),
     (ForeignKey, "__foreign_keys__"),
+    (PolymorphicKey, "__foreign_keys__"),
     (Hierarchy, "__hierarchy__"),
 )
 
@@ -236,7 +239,7 @@ class _Body:
     declared: Mapping[Any, Any] | None
     removed: set[str]
     checks: list[Check]
-    foreign_keys: list[ForeignKey]
+    foreign_keys: list[ForeignKey | PolymorphicKey]
     unique_together: Any
     hierarchy: Hierarchy | None
     order: tuple[Any, Any, Any] | None
@@ -269,7 +272,7 @@ def _read_body(
                 )
             checks.append(declared_check)
     foreign_keys = _pop_declaration(
-        ns, ("__foreign_keys__", "foreign_keys"), ForeignKey
+        ns, ("__foreign_keys__", "foreign_keys"), (ForeignKey, PolymorphicKey)
     )
     unique_together = _pop_unique_together(ns)
     hierarchy = _pop_hierarchy(ns)
@@ -317,7 +320,7 @@ class _Merged:
     columns: dict[str, ColSpec] = field(default_factory=dict)
     attr_to_col: dict[str, str] = field(default_factory=dict)
     checks: list[Check] = field(default_factory=list)
-    foreign_keys: list[ForeignKey] = field(default_factory=list)
+    foreign_keys: list[ForeignKey | PolymorphicKey] = field(default_factory=list)
     unique_together: list[tuple[str, ...]] = field(default_factory=list)
 
 
@@ -330,6 +333,7 @@ def _inherited(parents: Sequence[_FrameSpecMeta]) -> _Merged:
         merged.attr_to_col.update(parent._attr_to_col)
         _added(merged.checks, parent.spec.checks)
         _added(merged.foreign_keys, parent.spec.foreign_keys)
+        _added(merged.foreign_keys, parent.spec.polymorphic_keys)
         _added(merged.unique_together, (tuple(g) for g in parent.spec.unique_together))
     return merged
 
