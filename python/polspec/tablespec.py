@@ -740,14 +740,7 @@ class TableSpec:
                     "values from a fixed set would break the links it just "
                     "made. Keep the rules, or the hierarchy, but not both."
                 )
-        keyed = {c for fk in self.foreign_keys for c in fk.columns}
-        clash = sorted(keyed.intersection(h.columns))
-        if clash:
-            raise SpecError(
-                f"Column(s) {clash} are foreign-keyed and part of the hierarchy "
-                f"on {self.name}. Both fill the column, and whichever ran second "
-                "would undo the other. Drop one of the two."
-            )
+        self._validate_hierarchy_keys(h)
         if self.columns[h.parent].unique:
             raise SpecError(
                 f"Hierarchy.parent {h.parent!r} on {self.name} is declared "
@@ -757,6 +750,59 @@ class TableSpec:
             )
         if h.kind is not None:
             self._validate_hierarchy_kind(h)
+
+    def _validate_hierarchy_keys(self, h: Hierarchy) -> None:
+        """A foreign key on a link column supplies the hierarchy's references
+        (2.3): one column, into another table, one key a column -- and one
+        on each pointing at the same column, since a node with children is
+        in both. Nothing else may key a column the hierarchy writes."""
+        keyed: dict[str, ForeignKey] = {}
+        for fk in self.foreign_keys:
+            written = sorted(set(fk.columns).intersection(h.columns))
+            if not written:
+                continue
+            problem = None
+            if h.kind in fk.columns:
+                problem = f"{h.kind!r} is the kind column, which the hierarchy writes"
+            elif len(fk.columns) != 1:
+                problem = (
+                    "the key has more than one column, and a key supplying a "
+                    "hierarchy's references has one"
+                )
+            elif fk.references == "self":
+                problem = (
+                    "the key points at this spec's own rows, which the "
+                    "hierarchy already links, child to parent"
+                )
+            elif h.layout == "whole":
+                problem = (
+                    "the hierarchy has layout='whole', 2.0's builder, which "
+                    "draws its references from the column alone"
+                )
+            elif written[0] in keyed:
+                problem = f"ForeignKey {keyed[written[0]].name!r} keys it already"
+            if problem is not None:
+                raise SpecError(
+                    f"ForeignKey {fk.name!r} on {self.name} keys hierarchy "
+                    f"column(s) {written}, but {problem}. Drop the key, or the "
+                    "hierarchy."
+                )
+            keyed[written[0]] = fk
+        child, parent = keyed.get(h.child), keyed.get(h.parent)
+        if (
+            child is not None
+            and parent is not None
+            and (child.references, child.ref_columns)
+            != (parent.references, parent.ref_columns)
+        ):
+            raise SpecError(
+                f"The hierarchy on {self.name} is keyed to two tables: "
+                f"{h.child!r} to {child.references}.{child.ref_columns[0]} "
+                f"and {h.parent!r} to {parent.references}."
+                f"{parent.ref_columns[0]}. A node with children is in both "
+                "columns, so its reference must satisfy both keys: point "
+                "them at the same column, or key the parent alone."
+            )
 
     def _validate_hierarchy_kind(self, h: Hierarchy) -> None:
         """The kind column holds a finite set of values, `internal` among

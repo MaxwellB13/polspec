@@ -43,13 +43,19 @@ from polspec.generation.passes.foreign_keys import (
     unique_parent_shortfall,
 )
 from polspec.generation.passes.hierarchy import (
+    Supplied,
     apply_hierarchy,
     apply_windowed_hierarchy,
 )
 from polspec.generation.passes.rules import apply_column_rules
 from polspec.generation.passes.unique_together import apply_unique_together
 from polspec.generation.seeds import pass_seed
-from polspec.pass_order import ordered_passes, passes_of, rewritable_members
+from polspec.pass_order import (
+    hierarchy_keys,
+    ordered_passes,
+    passes_of,
+    rewritable_members,
+)
 from polspec.sizing import estimated_size
 from polspec.spec import ColSpec, claims_refused
 from polspec.tablespec import (
@@ -701,6 +707,29 @@ def windowed_self_key(
     return not any(ref in p.writes for p in passes_of(spec))
 
 
+def _supplied(
+    keys: tuple[ForeignKey | None, ...],
+    parents: Mapping[str, pl.DataFrame],
+    parent_keys: Mapping[str, pl.DataFrame] | None,
+) -> list[Supplied | None]:
+    """Each of a hierarchy's `keys` as the references its parent supplies --
+    the keys `batch_stream` read once already, or read here -- or None for
+    no key, or a key whose parent was not given, which leaves its column to
+    the declaration and the key to validation."""
+    out: list[Supplied | None] = []
+    for fk in keys:
+        values = None if parent_keys is None or fk is None else parent_keys.get(fk.name)
+        if fk is not None and values is None:
+            parent = parents.get(fk.references)
+            values = None if parent is None else parent_keys_of(fk, parent)
+        out.append(
+            None
+            if fk is None or values is None
+            else Supplied(fk.name, values.to_series())
+        )
+    return out
+
+
 def _run_passes(
     spec: TableSpec,
     columns: dict[str, ColSpec],
@@ -766,6 +795,10 @@ def _run_passes(
         # Keyed by the whole frame, and laid out over all of its rows, so a
         # window holds the forest's rows the whole frame holds there.
         seed = pass_seed(frame_key, "hierarchy")
+        parent_fk, child_fk = hierarchy_keys(spec)
+        supplied = _supplied(
+            (parent_fk, child_fk), resolve_references(references, to_eager), parent_keys
+        )
         runners["hierarchy"] = lambda frame, seed=seed: apply_windowed_hierarchy(
             frame,
             columns,
@@ -775,6 +808,9 @@ def _run_passes(
             row_offset=row_offset,
             cycles=cycles,
             self_references=self_references,
+            keyed=parent_fk is not None or child_fk is not None,
+            parent_keys=supplied[0],
+            child_keys=supplied[1],
         )
 
     if spec.foreign_keys:
@@ -981,10 +1017,15 @@ def batch_stream(
         # window by window, so a parent too small for all `n` rows is refused
         # now, before the first batch -- not when a later one runs past it,
         # halfway through a sink.
+        # A key supplying a hierarchy's references is the hierarchy's to
+        # measure: it needs a key a node, not a key a row.
+        supplied = {fk.name for fk in hierarchy_keys(spec) if fk is not None}
         for fk in spec.foreign_keys:
             parent = resolved.get(fk.references)
             if parent is not None:
                 parent_keys[fk.name] = parent_keys_of(fk, parent)
+                if fk.name in supplied:
+                    continue
                 shortfall = unique_parent_shortfall(
                     fk, spec.columns, parent_keys[fk.name].height, n
                 )

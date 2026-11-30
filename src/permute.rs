@@ -433,6 +433,100 @@ pub fn forest_window(
     Ok(out)
 }
 
+/// A positional forest's slots by role: which of each level's first slots
+/// have children (`internal`, as `forest_parents` takes it), and each other
+/// slot's rank among the slots without children, level by level.
+struct Leaves {
+    starts: Vec<u64>,
+    before: Vec<u64>,
+    ends: Vec<u64>,
+    internal: Vec<u64>,
+    leaves: u64,
+    total: u64,
+}
+
+impl Leaves {
+    fn new(sizes: &[u64], internal: &[u64]) -> Result<Self, String> {
+        if sizes.is_empty() || sizes.contains(&0) || internal.len() + 1 != sizes.len() {
+            return Err(format!(
+                "a forest of {} levels needs a slot at each, and {} internal counts",
+                sizes.len(),
+                sizes.len().saturating_sub(1)
+            ));
+        }
+        let (mut starts, mut before, mut ends) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut total, mut leaves) = (0u64, 0u64);
+        for (level, &size) in sizes.iter().enumerate() {
+            let inner = internal.get(level).copied().unwrap_or(0);
+            if inner > size {
+                return Err(format!(
+                    "level {} holds {size} slots, not {inner} internal ones",
+                    level + 1
+                ));
+            }
+            starts.push(total);
+            before.push(leaves);
+            total = total
+                .checked_add(size)
+                .ok_or_else(|| "a forest holds more slots than a u64 counts".to_string())?;
+            leaves += size - inner;
+            ends.push(total);
+        }
+        let mut internal = internal.to_vec();
+        internal.push(0);
+        Ok(Leaves {
+            starts,
+            before,
+            ends,
+            internal,
+            leaves,
+            total,
+        })
+    }
+
+    /// `slot`'s rank among the slots without children, or -- for a slot
+    /// with children -- `Err` of its rank among those.
+    #[inline]
+    fn rank(&self, slot: u64) -> Result<u64, u64> {
+        let level = self.ends.partition_point(|&end| end <= slot);
+        let position = slot - self.starts[level];
+        let inner = self.internal[level];
+        if position < inner {
+            Err(self.starts[level] - self.before[level] + position)
+        } else {
+            Ok(self.before[level] + position - inner)
+        }
+    }
+
+    /// `counts`' running ends, once they are known to share out the leaves.
+    fn runs(&self, counts: &[u64]) -> Result<Vec<u64>, String> {
+        let mut runs = Vec::with_capacity(counts.len());
+        let mut shared = 0u64;
+        for &count in counts {
+            shared = shared.saturating_add(count);
+            runs.push(shared);
+        }
+        if shared != self.leaves {
+            return Err(format!(
+                "the kinds share out {shared} slots, and the forest has {} \
+                 without children",
+                self.leaves
+            ));
+        }
+        Ok(runs)
+    }
+
+    fn check(&self, slots: &[u64]) -> Result<(), String> {
+        match slots.iter().find(|&&s| s >= self.total) {
+            Some(&bad) => Err(format!(
+                "slot {bad} is outside a forest of {} slots",
+                self.total
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Each of `slots`' kind in a forest whose slots with children are fixed by
 /// position (`internal`, as `forest_parents` takes it), as an index into the
 /// kind's values: `internal_index` for a slot with children, and for any
@@ -448,62 +542,153 @@ pub fn forest_kinds(
     counts: &[u64],
     internal_index: u32,
 ) -> Result<Vec<u32>, String> {
-    if sizes.is_empty() || sizes.contains(&0) || internal.len() + 1 != sizes.len() {
-        return Err(format!(
-            "a forest of {} levels needs a slot at each, and {} internal counts",
-            sizes.len(),
-            sizes.len().saturating_sub(1)
-        ));
-    }
-    let (mut starts, mut before, mut ends) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut total, mut leaves) = (0u64, 0u64);
-    for (level, &size) in sizes.iter().enumerate() {
-        let inner = internal.get(level).copied().unwrap_or(0);
-        if inner > size {
-            return Err(format!(
-                "level {} holds {size} slots, not {inner} internal ones",
-                level + 1
-            ));
-        }
-        starts.push(total);
-        before.push(leaves);
-        total = total
-            .checked_add(size)
-            .ok_or_else(|| "a forest holds more slots than a u64 counts".to_string())?;
-        leaves += size - inner;
-        ends.push(total);
-    }
-    let mut runs = Vec::with_capacity(counts.len());
-    let mut shared = 0u64;
-    for &count in counts {
-        shared = shared.saturating_add(count);
-        runs.push(shared);
-    }
-    if shared != leaves {
-        return Err(format!(
-            "the kinds share out {shared} slots, and the forest has {leaves}              without children"
-        ));
-    }
-    if let Some(&bad) = slots.iter().find(|&&s| s >= total) {
-        return Err(format!("slot {bad} is outside a forest of {total} slots"));
-    }
-    let permutation = Permutation::new(leaves as u128, seed);
+    let forest = Leaves::new(sizes, internal)?;
+    let runs = forest.runs(counts)?;
+    forest.check(slots)?;
+    let permutation = Permutation::new(forest.leaves as u128, seed);
     Ok(slots
         .par_iter()
         .with_min_len(PAR_MIN)
-        .map(|&slot| {
-            let level = ends.partition_point(|&end| end <= slot);
-            let position = slot - starts[level];
-            let inner = internal.get(level).copied().unwrap_or(0);
-            if position < inner {
-                internal_index
-            } else {
-                let rank = before[level] + position - inner;
+        .map(|&slot| match forest.rank(slot) {
+            Err(_) => internal_index,
+            Ok(rank) => {
                 let drawn = permutation.apply(rank as u128) as u64;
                 runs.partition_point(|&end| end <= drawn) as u32
             }
         })
         .collect())
+}
+
+/// Each of `refs`' side of a positional forest, and its rank there: a
+/// reference to a root or a slot with children is on the parent side, as
+/// is a slot without children whose kind (`forest_kinds`' with this `seed`,
+/// `counts` and `internal_index`) is the internal one; every other slot is
+/// a leaf. Ranks are dense on each side, from the reference alone: the
+/// roots, then the slots with children level by level, then the internal
+/// kind's leaves; the leaves by their kind's draw, the internal kind's run
+/// passed over. Empty `counts` is a forest without a kind, its leaves
+/// ranked level by level. `refs` number the roots, then the slots.
+///
+/// Returned split: the parent side's ranks and the leaves' ranks, each in
+/// `refs`' order, and for each of `refs` its place in the two run end to
+/// end -- so the values each side's ranks map to, concatenated, gather
+/// into `refs`' order at once.
+pub fn forest_sides(
+    seed: u64,
+    refs: &[u64],
+    sizes: &[u64],
+    roots: u64,
+    internal: &[u64],
+    counts: &[u64],
+    internal_index: u32,
+) -> Result<Sides, String> {
+    if u32::try_from(refs.len()).is_err() {
+        return Err(format!(
+            "{} references are more than a gather takes",
+            refs.len()
+        ));
+    }
+    let forest = Leaves::new(sizes, internal)?;
+    let total = forest
+        .total
+        .checked_add(roots)
+        .ok_or("too many references")?;
+    if let Some(&bad) = refs.iter().find(|&&r| r >= total) {
+        return Err(format!("reference {bad} is outside a forest of {total}"));
+    }
+    let inner: u64 = internal.iter().sum();
+    let (lo, hi) = if counts.is_empty() {
+        (forest.leaves, forest.leaves)
+    } else {
+        let runs = forest.runs(counts)?;
+        let i = internal_index as usize;
+        if i >= runs.len() {
+            return Err(format!("kind {i} is not one of {} kinds", runs.len()));
+        }
+        (if i == 0 { 0 } else { runs[i - 1] }, runs[i])
+    };
+    let permutation = Permutation::new(forest.leaves as u128, seed);
+    let keyed = !counts.is_empty();
+    let pairs: Vec<(bool, u64)> = refs
+        .par_iter()
+        .with_min_len(PAR_MIN)
+        .map(|&r| {
+            if r < roots {
+                return (true, r);
+            }
+            match forest.rank(r - roots) {
+                Err(rank) => (true, roots + rank),
+                Ok(rank) if !keyed => (false, rank),
+                Ok(rank) => {
+                    let drawn = permutation.apply(rank as u128) as u64;
+                    if (lo..hi).contains(&drawn) {
+                        (true, roots + inner + drawn - lo)
+                    } else if drawn >= hi {
+                        (false, drawn - (hi - lo))
+                    } else {
+                        (false, drawn)
+                    }
+                }
+            }
+        })
+        .collect();
+    Ok(split(&pairs))
+}
+
+/// `pairs` split by side, chunk by chunk in parallel: each chunk's count on
+/// the parent side, their running sums, then every chunk writing its own
+/// stretch of each side and of the order.
+fn split(pairs: &[(bool, u64)]) -> Sides {
+    let chunks: Vec<&[(bool, u64)]> = pairs.chunks(PAR_MIN).collect();
+    let counts: Vec<usize> = chunks
+        .par_iter()
+        .map(|chunk| chunk.iter().filter(|(side, _)| *side).count())
+        .collect();
+    let on_parent: usize = counts.iter().sum();
+    let mut parents = vec![0u64; on_parent];
+    let mut leaves = vec![0u64; pairs.len() - on_parent];
+    let mut order = vec![0u32; pairs.len()];
+    // Each chunk's stretch of the three, cut in turn from the whole.
+    let mut jobs = Vec::with_capacity(chunks.len());
+    let (mut p_rest, mut l_rest) = (parents.as_mut_slice(), leaves.as_mut_slice());
+    let (mut p_at, mut l_at) = (0usize, on_parent);
+    for ((chunk, &count), out) in chunks.iter().zip(&counts).zip(order.chunks_mut(PAR_MIN)) {
+        let (p, rest) = std::mem::take(&mut p_rest).split_at_mut(count);
+        let (l, rest_l) = std::mem::take(&mut l_rest).split_at_mut(chunk.len() - count);
+        p_rest = rest;
+        l_rest = rest_l;
+        jobs.push((*chunk, p, l, out, p_at, l_at));
+        p_at += count;
+        l_at += chunk.len() - count;
+    }
+    jobs.into_par_iter()
+        .for_each(|(chunk, p, l, out, p_at, l_at)| {
+            let (mut i, mut j) = (0usize, 0usize);
+            for (&(side, rank), at) in chunk.iter().zip(out.iter_mut()) {
+                if side {
+                    p[i] = rank;
+                    *at = (p_at + i) as u32;
+                    i += 1;
+                } else {
+                    l[j] = rank;
+                    *at = (l_at + j) as u32;
+                    j += 1;
+                }
+            }
+        });
+    Sides {
+        parents,
+        leaves,
+        order,
+    }
+}
+
+/// `forest_sides`' split of a run of references.
+#[derive(Debug)]
+pub struct Sides {
+    pub parents: Vec<u64>,
+    pub leaves: Vec<u64>,
+    pub order: Vec<u32>,
 }
 
 /// Positions `start..start + n` of the permutation of a product space --
@@ -894,6 +1079,50 @@ mod tests {
         assert!(forest_kinds(4, &slots, &sizes, &internal, &[20, 10], 2).is_err());
         assert!(forest_kinds(4, &[44], &sizes, &internal, &[20, 10, 3], 2).is_err());
         assert!(forest_kinds(4, &slots, &sizes, &[3], &[20, 10, 3], 2).is_err());
+    }
+
+    #[test]
+    fn a_forests_sides_rank_each_densely_and_agree_with_its_kinds() {
+        let (sizes, internal, counts) = ([4u64, 10, 30], [3u64, 8], [20u64, 10, 3]);
+        let roots = 2u64;
+        let refs: Vec<u64> = (0..46).collect();
+        let sides = forest_sides(4, &refs, &sizes, roots, &internal, &counts, 2).unwrap();
+        let slots: Vec<u64> = (0..44).collect();
+        let kinds = forest_kinds(4, &slots, &sizes, &internal, &counts, 2).unwrap();
+        // Two roots, 3 + 8 slots with children and 3 empty internal leaves.
+        let on_parent: Vec<usize> = (0..46).filter(|&r| r < 2 || kinds[r - 2] == 2).collect();
+        assert_eq!(sides.parents.len(), on_parent.len());
+        for (r, &at) in sides.order.iter().enumerate() {
+            assert_eq!((at as usize) < 16, on_parent.contains(&r), "reference {r}");
+        }
+        let mut parents = sides.parents.clone();
+        let mut leaves = sides.leaves.clone();
+        parents.sort_unstable();
+        leaves.sort_unstable();
+        assert_eq!(parents, (0..16).collect::<Vec<u64>>());
+        assert_eq!(leaves, (0..30).collect::<Vec<u64>>());
+        // The roots, then the slots with children in order.
+        assert_eq!(&sides.parents[..5], &[0, 1, 2, 3, 4]);
+        // Each reference's rank, wherever it sits in the run.
+        let rank = |s: &Sides, i: usize| {
+            let at = s.order[i] as usize;
+            if at < s.parents.len() {
+                s.parents[at]
+            } else {
+                s.leaves[at - s.parents.len()]
+            }
+        };
+        let scattered =
+            forest_sides(4, &[45, 0, 13], &sizes, roots, &internal, &counts, 2).unwrap();
+        for (i, r) in [45usize, 0, 13].into_iter().enumerate() {
+            assert_eq!(rank(&scattered, i), rank(&sides, r));
+        }
+        // Without a kind, every slot without children is a leaf, in order.
+        let plain = forest_sides(4, &refs, &sizes, roots, &internal, &[], 0).unwrap();
+        assert_eq!(plain.parents.len(), 13);
+        assert_eq!(rank(&plain, 45), 32);
+        assert!(forest_sides(4, &[46], &sizes, roots, &internal, &[], 0).is_err());
+        assert!(forest_sides(4, &refs, &sizes, roots, &internal, &counts, 3).is_err());
     }
 
     #[test]

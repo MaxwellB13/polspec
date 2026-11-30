@@ -11,6 +11,8 @@ parents without a visited set does not fail on a cycle, it runs forever, so
 there has to be a way to build one on purpose.
 """
 
+import itertools
+
 import polars as pl
 import pytest
 from polspec import (
@@ -327,8 +329,8 @@ def test_a_rule_on_a_link_column_is_refused():
             __hierarchy__ = Hierarchy(child="down", parent="up")
 
 
-def test_a_foreign_key_on_a_link_column_is_refused():
-    with pytest.raises(SpecError, match="foreign-keyed and part of the hierarchy"):
+def test_a_key_into_the_specs_own_rows_on_a_link_column_is_refused():
+    with pytest.raises(SpecError, match="this spec's own rows"):
 
         class Bad(FrameSpec):
             up = ColSpec(pl.String)
@@ -817,3 +819,228 @@ def test_a_positional_hierarchy_survives_a_file_and_python(tmp_path):
     source = Store.to_python()
     assert "levels=[0.9, 0.07, 0.02, 0.01]" in source
     assert "kind='item_kind', internal='folder'" in source
+
+
+# ---------------------------------------------------------------------------
+# A hierarchy over other tables: keys supply its references (2.3)
+# ---------------------------------------------------------------------------
+
+
+class Folder(FrameSpec):
+    folder_id = ColSpec(pl.String, unique=True, pattern=r"F[0-9]{7}")
+
+
+class FiledStore(FrameSpec):
+    """`Store`, every folder one of `Folder`'s."""
+
+    folder_id = ColSpec(pl.String)
+    item_kind = ColSpec(
+        pl.Enum(["document", "image", "folder"]),
+        choices={"document": 0.80, "image": 0.18, "folder": 0.02},
+    )
+    item_id = ColSpec(pl.String, unique=True)
+    __hierarchy__ = Store.spec.hierarchy
+    __foreign_keys__ = [ForeignKey("folder_id", references=Folder)]
+
+
+# 3,000 roots, 234 + 67 + 34 folders with children and 193 empty ones.
+FOLDERS_NEEDED = 3_528
+
+
+@pytest.fixture(scope="module")
+def folders() -> dict[str, pl.DataFrame]:
+    return {"Folder": Folder.generate(5_000, seed=SEED)}
+
+
+def test_a_parent_key_supplies_every_folder(folders):
+    df = FiledStore.generate(STORE_ROWS, seed=SEED, references=folders)
+    keys = folders["Folder"]["folder_id"].implode()
+    assert df["folder_id"].is_in(keys).all()
+    FiledStore.validate(df, references=folders)
+
+
+def test_the_folders_are_the_parents_keys_and_the_rest_the_columns(folders):
+    """A folder -- with children or without -- is one of `Folder`'s keys,
+    and no document or image is: those come from `item_id`'s own
+    declaration."""
+    df = FiledStore.generate(STORE_ROWS, seed=SEED, references=folders)
+    in_folder = df["item_id"].is_in(folders["Folder"]["folder_id"].implode())
+    assert (in_folder == (df["item_kind"] == "folder")).all()
+    assert _has_children(df, "item_id", "folder_id").sum() == 234 + 67 + 34
+
+
+def test_a_keyed_hierarchy_keeps_its_shape_and_kinds(folders):
+    df = FiledStore.generate(STORE_ROWS, seed=SEED, references=folders)
+    unkeyed = Store.generate(STORE_ROWS, seed=SEED)
+    assert _depth_counts(df, "item_id", "folder_id") == [9_000, 700, 200, 100]
+    assert df["item_kind"].equals(unkeyed["item_kind"])
+
+
+def test_a_parent_of_exactly_the_keys_needed_is_enough(folders):
+    """The keys are drawn without replacement, and the refusal names how
+    many: one short is refused, that many is not."""
+    parent = folders["Folder"]
+    exact = {"Folder": parent.head(FOLDERS_NEEDED)}
+    FiledStore.validate(
+        FiledStore.generate(STORE_ROWS, seed=SEED, references=exact), references=exact
+    )
+    short = {"Folder": parent.head(FOLDERS_NEEDED - 1)}
+    with pytest.raises(GenerationError, match="3,528 distinct keys in all"):
+        FiledStore.generate(STORE_ROWS, seed=SEED, references=short)
+
+
+@pytest.mark.parametrize("batch_size", [1, 77, 2_600])
+def test_a_keyed_hierarchy_streams_as_its_whole_frame(folders, batch_size):
+    whole = FiledStore.generate(STORE_ROWS, seed=SEED, references=folders)
+    batches = FiledStore.generate_batches(
+        STORE_ROWS, batch_size=batch_size, seed=SEED, references=folders
+    )
+    assert pl.concat(list(batches)).equals(whole)
+    scanned = FiledStore.scan(STORE_ROWS, seed=SEED, references=folders)
+    assert scanned.collect().equals(whole)
+
+
+def test_a_registry_generates_the_parent_first(folders):
+    from polspec import Registry
+
+    registry = Registry(Folder, FiledStore)
+    frames = registry.generate_all({Folder: 4_000, FiledStore: STORE_ROWS}, seed=SEED)
+    registry.validate_all(frames)
+
+
+def test_without_its_parent_a_key_is_left_to_validation():
+    """As an ordinary key is: the folders come from the column's own
+    declaration, and validation says the parent was not given."""
+    df = FiledStore.generate(STORE_ROWS, seed=SEED)
+    (finding,) = FiledStore.inspect(df).findings
+    assert finding.code == "foreign_key_unresolved"
+
+
+def test_damage_beside_a_parent_key_alone_is_refused(folders):
+    """A cycle or a self-reference points a parent at a document, which no
+    folder key can be."""
+    for damage in ({"cycles": 1}, {"self_references": 1}):
+        with pytest.raises(GenerationError, match="cannot supply"):
+            FiledStore.generate(STORE_ROWS, seed=SEED, references=folders, **damage)
+
+
+class Node(FrameSpec):
+    node_id = ColSpec(pl.Int64, unique=True)
+
+
+class Edge(FrameSpec):
+    """Every reference, root or child, one of `Node`'s."""
+
+    child = ColSpec(pl.Int64, unique=True)
+    parent = ColSpec(pl.Int64)
+    __hierarchy__ = Hierarchy(child="child", parent="parent", max_depth=3)
+    __foreign_keys__ = [
+        ForeignKey("child", references=Node, ref_columns="node_id"),
+        ForeignKey("parent", references=Node, ref_columns="node_id"),
+    ]
+
+
+@pytest.fixture(scope="module")
+def nodes() -> dict[str, pl.DataFrame]:
+    return {"Node": Node.generate(8_000, seed=SEED)}
+
+
+def test_both_columns_keyed_to_one_table_take_every_reference_from_it(nodes):
+    df = Edge.generate(5_000, seed=SEED, references=nodes)
+    keys = nodes["Node"]["node_id"].implode()
+    assert df["child"].is_in(keys).all()
+    assert df["parent"].is_in(keys).all()
+    Edge.validate(df, references=nodes)
+
+
+def test_a_key_fixes_which_nodes_have_children():
+    """A key asks for the positional layout, as `levels` and `kind` do:
+    each level's first `ceil(size below / 3)` nodes -- or all of them, if
+    the level holds fewer -- have a child each."""
+    df = Edge.generate(5_000, seed=SEED)
+    counts = _depth_counts(df, "child", "parent")
+    expected = sum(
+        min(above, -(-below // 3)) for above, below in itertools.pairwise(counts)
+    )
+    assert _has_children(df, "child", "parent").sum() == expected
+
+
+def test_damage_beside_a_child_key_holds_both_keys(nodes):
+    """Keyed both ways every reference is a node, so a cycle or a
+    self-reference still points at one."""
+    damage = {"cycles": 2, "self_references": 3}
+    df = Edge.generate(5_000, seed=SEED, references=nodes, **damage)
+    report = Edge.inspect(df, references=nodes)
+    assert {f.code for f in report.findings} == {"hierarchy_cycle"}
+    batches = Edge.generate_batches(
+        5_000, batch_size=999, seed=SEED, references=nodes, **damage
+    )
+    assert pl.concat(list(batches)).equals(df)
+
+
+def test_a_parent_too_small_for_every_reference_is_refused(nodes):
+    with pytest.raises(GenerationError, match="its parent offers 8,000"):
+        Edge.generate(9_000, seed=SEED, references=nodes)
+
+
+def _keyed_tree(*keys: ForeignKey, **hierarchy) -> None:
+    class Bad(FrameSpec):
+        up = ColSpec(pl.Int64)
+        down = ColSpec(pl.Int64, unique=True)
+        sort = ColSpec(pl.Int64, choices=[1, 2])
+        __hierarchy__ = Hierarchy(child="down", parent="up", **hierarchy)
+        __foreign_keys__ = list(keys)
+
+
+class Pair(FrameSpec):
+    a = ColSpec(pl.Int64, unique=True)
+    b = ColSpec(pl.Int64, choices=[1, 2])
+
+
+@pytest.mark.parametrize(
+    ("keys", "hierarchy", "message"),
+    [
+        (
+            [ForeignKey(["up", "sort"], references=Pair, ref_columns=["a", "b"])],
+            {},
+            "more than one column",
+        ),
+        (
+            [ForeignKey("sort", references=Pair, ref_columns="b")],
+            {"kind": "sort", "internal": 1},
+            "kind column",
+        ),
+        (
+            [ForeignKey("up", references=Node, ref_columns="node_id")],
+            {"layout": "whole"},
+            "layout='whole'",
+        ),
+        (
+            [
+                ForeignKey("up", references=Node, ref_columns="node_id"),
+                ForeignKey("up", references=Pair, ref_columns="a"),
+            ],
+            {},
+            "keys it already",
+        ),
+        (
+            [
+                ForeignKey("up", references=Node, ref_columns="node_id"),
+                ForeignKey("down", references=Pair, ref_columns="a"),
+            ],
+            {},
+            "keyed to two tables",
+        ),
+    ],
+)
+def test_a_key_the_hierarchy_cannot_draw_from_is_refused(keys, hierarchy, message):
+    with pytest.raises(SpecError, match=message):
+        _keyed_tree(*keys, **hierarchy)
+
+
+def test_a_keyed_hierarchy_survives_a_file(tmp_path):
+    path = tmp_path / "store.yaml"
+    FiledStore.to_yaml(path)
+    back = FrameSpec.from_yaml(path).spec
+    assert back.hierarchy == FiledStore.spec.hierarchy
+    assert back.foreign_keys == FiledStore.spec.foreign_keys

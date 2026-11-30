@@ -12,14 +12,19 @@ or an integer reference -- a row count and a seed, and every frame must
 - stream as its whole frame, under the windowed layout, at any batch size;
 - hold exactly the damage asked for, whole and streamed;
 - with `levels` or `kind` (2.3), give each kind its exact share of the
-  children without children, and every child with children `internal`.
+  children without children, and every child with children `internal`;
+- with a key on its parent column, or on both (2.3), take its parents --
+  or all its references -- from the key's parent, and need no more of its
+  keys than it says.
 
 *Since 2.2; 2.1's windowed layout was checked on fixed declarations only.*
 """
 
 from __future__ import annotations
 
+import dataclasses
 import os
+import re
 
 import polars as pl
 import pytest
@@ -27,6 +32,7 @@ from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 from polspec import (
     ColSpec,
+    ForeignKey,
     GenerationError,
     Hierarchy,
     TableSpec,
@@ -241,3 +247,91 @@ def test_a_drawn_hierarchy_holds_exactly_the_damage_asked_for(
     else:
         validate(spec, frame)
     assert _streamed(spec, n, seed, batch_size, **damage).equals(frame)
+
+
+# ---------------------------------------------------------------------------
+# A hierarchy over another table (2.3): keys on its link columns
+# ---------------------------------------------------------------------------
+
+# The keyed table's keys sit apart from what the reference column draws by
+# itself -- a pattern for a string, a range for an integer -- so a leaf
+# drawn from the declaration is never mistaken for one of them.
+_KEYS = {
+    pl.String: ColSpec(pl.String, unique=True, pattern=r"K[0-9]{6}"),
+    pl.Int64: ColSpec(pl.Int64, unique=True, bounds=(10**9, 2 * 10**9)),
+}
+
+
+@st.composite
+def keyed_hierarchies(draw: st.DrawFn) -> tuple[TableSpec, str]:
+    """A windowed hierarchy whose parent column -- or both columns -- is
+    keyed to a table `Node`, and which of the two it is."""
+    spec = draw(hierarchies(layout="windowed"))
+    keyed = draw(st.sampled_from(["parent", "both"]))
+    dtype = spec.columns["ref"].dtype
+    node = TableSpec("Node", {"key": _KEYS[dtype]})
+    keys = [ForeignKey("up", references=node, ref_columns="key")]
+    if keyed == "both":
+        keys.append(ForeignKey("ref", references=node, ref_columns="key"))
+    return dataclasses.replace(spec, foreign_keys=tuple(keys)), keyed
+
+
+@settings(SETTINGS, max_examples=_examples(80))
+@given(
+    data=st.data(),
+    seed=_SEEDS,
+    spare=st.integers(0, 40),
+    batch_size=st.integers(1, 200),
+)
+def test_a_keyed_hierarchy_takes_its_references_from_the_key(
+    data, seed, spare, batch_size
+):
+    """Every parent is a key of the parent table -- and, keyed both ways,
+    every child too; the shape is the unkeyed one's; the keys are drawn
+    without replacement, so a parent of exactly the keys needed is enough;
+    and the frame streams as itself."""
+    spec, keyed = data.draw(keyed_hierarchies())
+    hierarchy = spec.hierarchy
+    assert hierarchy is not None
+    n = data.draw(_rows(spec))
+    assume(not _too_few_for_roots(spec, n))
+    # Too few keys is refused, naming how many; that many is then enough.
+    with pytest.raises(GenerationError, match="distinct keys in all") as refused:
+        generate(spec, n, seed=seed, references={"Node": _nodes(spec, 0)})
+    counted = re.search(r"([\d,]+) distinct keys in all", str(refused.value))
+    assert counted is not None
+    needed = int(counted.group(1).replace(",", ""))
+    nodes = _nodes(spec, needed + spare)
+    references = {"Node": nodes}
+    frame = generate(spec, n, seed=seed, references=references)
+
+    assert frame.height == n
+    assert frame["ref"].n_unique() == n
+    keys = nodes["key"].implode()
+    assert frame["up"].is_in(keys).all()
+    has_children = frame["ref"].is_in(frame["up"].implode())
+    if keyed == "both":
+        assert frame["ref"].is_in(keys).all()
+    else:
+        assert frame.filter(has_children)["ref"].is_in(keys).all()
+        if hierarchy.kind is not None:
+            # A leaf of the internal kind is a parent-side key as well.
+            internal = frame.filter(pl.col("sort") == "dir")
+            assert internal["ref"].is_in(keys).all()
+            assert not frame.filter(pl.col("sort") != "dir")["ref"].is_in(keys).any()
+    parent_of = _parents(frame)
+    depths = [_depth(parent_of, ref, hierarchy.max_depth) for ref in parent_of]
+    assert max(depths) == hierarchy.max_depth
+    if hierarchy.kind is not None:
+        _assert_kinds_in_exact_shares(spec, frame)
+    validate(spec, frame, references=references)
+    streamed = generate_batches(
+        spec, n, batch_size=batch_size, seed=seed, references=references
+    )
+    assert pl.concat(list(streamed)).equals(frame)
+
+
+def _nodes(spec: TableSpec, rows: int) -> pl.DataFrame:
+    """`rows` keys of the dtype `spec`'s references are."""
+    dtype = spec.columns["ref"].dtype
+    return generate(TableSpec("Node", {"key": _KEYS[dtype]}), rows, seed=rows)

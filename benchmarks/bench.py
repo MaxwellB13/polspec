@@ -270,6 +270,28 @@ class LinkedKind(FrameSpec):
     )
 
 
+class FolderKey(FrameSpec):
+    folder = ColSpec(pl.Int64, bounds=(10**9, 2 * 10**9), unique=True)
+
+
+class LinkedKeyed(LinkedKind):
+    """`LinkedKind` over another table (2.3): its folders -- roots, nodes
+    with children and empty folders -- drawn from `FolderKey`'s keys."""
+
+    __foreign_keys__ = [
+        ForeignKey("parent", references=FolderKey, ref_columns="folder")
+    ]
+
+
+@functools.cache
+def _folder_keys(n: int) -> pl.DataFrame:
+    return FolderKey.generate(n, seed=SEED)
+
+
+def _hierarchy_keyed(n: int) -> None:
+    LinkedKeyed.generate(n, seed=SEED, references={FolderKey: _folder_keys(500_000)})
+
+
 class LinkedWhole(Linked):
     """`Linked` laid out over the whole frame at once: 2.0's builder, which
     2.1's windowed default is measured against."""
@@ -706,6 +728,7 @@ CASES: tuple[Case, ...] = (
     Case("hierarchy_whole", "regression", (100_000, 1_000_000), _polspec(LinkedWhole)),
     Case("hierarchy_int", "regression", (100_000, 1_000_000), _polspec(LinkedInt)),
     Case("hierarchy_kind", "regression", (100_000, 1_000_000), _polspec(LinkedKind)),
+    Case("hierarchy_keyed", "regression", (100_000, 1_000_000), _hierarchy_keyed),
     Case(
         "hierarchy_batches_10k",
         "regression",
