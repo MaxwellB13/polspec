@@ -358,14 +358,23 @@ class WholeLinks(Links):
     )
 
 
-@pytest.mark.parametrize("batch_size", [1, 77, 1_000, 5_000])
-def test_a_hierarchy_streams_as_its_whole_frame(batch_size):
+class IntLinks(FrameSpec):
+    node = ColSpec(pl.Int64, unique=True)
+    up = ColSpec(pl.Int64, nullable=True)
+    __hierarchy__ = Hierarchy(child="node", parent="up", max_depth=5)
+
+
+@pytest.mark.parametrize("spec", [Links, IntLinks], ids=["strings", "integers"])
+@pytest.mark.parametrize("batch_size", [1, 77, 1_000, 2_600, 5_000])
+def test_a_hierarchy_streams_as_its_whole_frame(spec, batch_size):
     """2.1: the windowed layout, the default, draws each row's place in the
-    forest from its position alone, so every batch is `generate()`'s rows."""
-    whole = Links.generate(5_000, seed=SEED)
-    batches = Links.generate_batches(5_000, batch_size=batch_size, seed=SEED)
+    forest from its position alone, so every batch is `generate()`'s rows --
+    whether a batch reads its references one by one or, holding more than
+    half the frame, gathers them from the whole pool (2.3)."""
+    whole = spec.generate(5_000, seed=SEED)
+    batches = spec.generate_batches(5_000, batch_size=batch_size, seed=SEED)
     assert pl.concat(list(batches)).equals(whole)
-    assert Links.scan(5_000, seed=SEED, batch_size=batch_size).collect().equals(whole)
+    assert spec.scan(5_000, seed=SEED, batch_size=batch_size).collect().equals(whole)
 
 
 def test_a_sunk_hierarchy_is_its_whole_frame(tmp_path):

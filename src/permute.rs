@@ -271,6 +271,22 @@ pub fn forest_parents(
     sizes: &[u64],
     roots: u64,
 ) -> Result<Vec<u64>, String> {
+    let ends = forest_ends(sizes, roots)?;
+    let total = *ends.last().expect("a forest has a level");
+    if let Some(&bad) = slots.iter().find(|&&s| s >= total) {
+        return Err(format!("slot {bad} is outside a forest of {total} slots"));
+    }
+    let key = uniform_key(seed);
+    Ok(slots
+        .par_iter()
+        .with_min_len(PAR_MIN)
+        .map(|&slot| parent_of(key, slot, &ends, sizes, roots))
+        .collect())
+}
+
+/// The forest's level ends (`sizes`' running sums), or why there is no
+/// forest: no root, no level, or an empty one.
+fn forest_ends(sizes: &[u64], roots: u64) -> Result<Vec<u64>, String> {
     if roots == 0 || sizes.is_empty() || sizes.contains(&0) {
         return Err("a forest needs a root and a slot at every level".into());
     }
@@ -282,27 +298,70 @@ pub fn forest_parents(
             .ok_or_else(|| "a forest holds more slots than a u64 counts".to_string())?;
         ends.push(total);
     }
-    if let Some(&bad) = slots.iter().find(|&&s| s >= total) {
-        return Err(format!("slot {bad} is outside a forest of {total} slots"));
+    Ok(ends)
+}
+
+/// `slot`'s parent, as `forest_parents` describes it.
+#[inline]
+fn parent_of(key: u64, slot: u64, ends: &[u64], sizes: &[u64], roots: u64) -> u64 {
+    let level = ends.partition_point(|&end| end <= slot);
+    if level == 0 {
+        if slot < roots {
+            slot
+        } else {
+            uniform(key, slot, roots)
+        }
+    } else {
+        let above_start = if level >= 2 { ends[level - 2] } else { 0 };
+        roots + above_start + uniform(key, slot, sizes[level - 1])
     }
-    let key = uniform_key(seed);
-    Ok(slots
-        .par_iter()
-        .with_min_len(PAR_MIN)
-        .map(|&slot| {
-            let level = ends.partition_point(|&end| end <= slot);
-            if level == 0 {
-                if slot < roots {
-                    slot
-                } else {
-                    uniform(key, slot, roots)
-                }
-            } else {
-                let above_start = if level >= 2 { ends[level - 2] } else { 0 };
-                roots + above_start + uniform(key, slot, sizes[level - 1])
+}
+
+/// Rows `start..start + m` of a forest of `sizes` slots per level beneath
+/// `roots` ultimate parents, the rows taking slots through the permutation
+/// `rows_seed` keys: each row's child reference index (`roots + slot`),
+/// then each row's parent (`forest_parents`, keyed by `parent_seed`), as
+/// one run of `2 * m`. `permuted_at` then `forest_parents` over the same
+/// rows, in one parallel pass with nothing in between. Refuses rows past
+/// the forest's slots.
+pub fn forest_window(
+    rows_seed: u64,
+    parent_seed: u64,
+    sizes: &[u64],
+    roots: u64,
+    start: u64,
+    m: u64,
+) -> Result<Vec<u64>, String> {
+    let ends = forest_ends(sizes, roots)?;
+    let n = *ends.last().expect("a forest has a level");
+    if start.checked_add(m).is_none_or(|end| end > n) {
+        return Err(format!(
+            "rows {start}..{} are outside a forest of {n} slots",
+            start.saturating_add(m)
+        ));
+    }
+    let m = m as usize;
+    let mut out = vec![0u64; 2 * m];
+    if m == 0 {
+        return Ok(out);
+    }
+    let permutation = Permutation::new(n as u128, rows_seed);
+    let key = uniform_key(parent_seed);
+    let (children, parents) = out.split_at_mut(m);
+    children
+        .par_chunks_mut(PAR_MIN)
+        .zip(parents.par_chunks_mut(PAR_MIN))
+        .enumerate()
+        .for_each(|(c, (kids, pars))| {
+            let mut slots = vec![0u128; kids.len()];
+            permutation.apply_run(start as u128 + (c * PAR_MIN) as u128, &mut slots);
+            for ((kid, par), &slot) in kids.iter_mut().zip(pars.iter_mut()).zip(&slots) {
+                let slot = slot as u64;
+                *kid = roots + slot;
+                *par = parent_of(key, slot, &ends, sizes, roots);
             }
-        })
-        .collect())
+        });
+    Ok(out)
 }
 
 /// Positions `start..start + n` of the permutation of a product space --
@@ -375,6 +434,27 @@ mod tests {
             .with_min_len(PAR_MIN)
             .map(|&p| uniform(key, p, size))
             .collect())
+    }
+
+    #[test]
+    fn a_forest_window_is_the_permutation_then_the_parents() {
+        let sizes = [5u64, 40, 3_000, 20_000];
+        let n: u64 = sizes.iter().sum();
+        let roots = 3;
+        let rows: Vec<u64> = (0..n).collect();
+        let slots = at(n, 11, &rows).unwrap();
+        let parents = forest_parents(12, &slots, &sizes, roots).unwrap();
+        let whole = forest_window(11, 12, &sizes, roots, 0, n).unwrap();
+        let m = n as usize;
+        let kids: Vec<u64> = slots.iter().map(|s| s + roots).collect();
+        assert_eq!(whole[..m], kids[..]);
+        assert_eq!(whole[m..], parents[..]);
+        // A window off the chunk grid is the whole frame's slice there.
+        let part = forest_window(11, 12, &sizes, roots, 4_999, 7_001).unwrap();
+        assert_eq!(part[..7_001], kids[4_999..12_000]);
+        assert_eq!(part[7_001..], parents[4_999..12_000]);
+        assert!(forest_window(11, 12, &sizes, roots, n - 1, 2).is_err());
+        assert!(forest_window(11, 12, &sizes, 0, 0, 1).is_err());
     }
 
     #[test]

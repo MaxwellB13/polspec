@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 
 from polspec import frames
-from polspec._ffi import column_plan, forest_parents, permuted_at
+from polspec._ffi import column_plan, forest_parents, forest_window, permuted_at
 from polspec._ffi import generate_dataframe as _generate_dataframe
 from polspec.errors import GenerationError
 from polspec.generation.engine import generate_random, unique_at
@@ -388,14 +388,22 @@ class _Layout:
         )
         self.n = n
         self.rows_key = pass_seed(seed, "rows")
-        self._parent_key = pass_seed(seed, "parents")
+        self.parent_key = pass_seed(seed, "parents")
 
     def parent_refs(self, slots: pl.Series) -> pl.Series:
         """Each slot's parent, as a reference index: a root's for a slot at
         level 1 -- the first `roots` of them one root each, so every root
         has a child -- and a reference one level up otherwise, picked with
         replacement by the slot and the seed alone."""
-        return forest_parents(self._parent_key, slots, self.sizes, self.roots)
+        return forest_parents(self.parent_key, slots, self.sizes, self.roots)
+
+    def window(self, start: int, m: int) -> pl.Series:
+        """Rows `[start, start + m)`: each row's child reference index, then
+        each row's parent -- `roots` plus its slot, and `parent_refs` of
+        that slot -- as one run of `2 * m`."""
+        return forest_window(
+            self.rows_key, self.parent_key, self.sizes, self.roots, start, m
+        )
 
 
 def _windowed_cycle_edits(
@@ -480,6 +488,19 @@ def _damage_for(
     return edits, frozenset(rows.head(self_references).to_list())
 
 
+def _references(
+    name: str, pool: ColSpec, seed: int, indices: pl.Series, size: int
+) -> pl.Series:
+    """The pool's references at `indices`, of a pool of `size`: `unique_at`
+    -- or, when the indices outnumber half the pool, the pool drawn whole
+    in order and gathered, the same values at a fraction of the cost. Not
+    for strings, whose gather costs more than the draws it saves."""
+    if indices.len() * 2 < size or pool.dtype in (pl.String, pl.Binary):
+        return unique_at(name, pool, seed, indices)
+    whole = generate_random({name: pool}, size, seed)[name]
+    return whole.gather(indices)
+
+
 def apply_windowed_hierarchy(
     df: pl.DataFrame,
     columns: dict[str, ColSpec],
@@ -517,12 +538,12 @@ def apply_windowed_hierarchy(
         child, pool, pool_seed, pl.Series([layout.roots + n - 1], dtype=pl.UInt64)
     )
 
-    rows = pl.int_range(row_offset, row_offset + m, dtype=pl.UInt64, eager=True)
-    slots = permuted_at(n, layout.rows_key, rows)
-    parents = layout.parent_refs(slots)
-    children = slots + layout.roots
+    indices = layout.window(row_offset, m)
 
     if cycles or self_references:
+        rows = pl.int_range(row_offset, row_offset + m, dtype=pl.UInt64, eager=True)
+        children, parents = indices.slice(0, m), indices.slice(m, m)
+        slots = children - layout.roots
         edits, pointed = _damage_for(hierarchy, n, seed, cycles, self_references)
         if edits:
             keys = pl.Series(list(edits), dtype=pl.UInt64)
@@ -535,8 +556,9 @@ def apply_windowed_hierarchy(
             hit = rows.is_in(pl.Series(sorted(pointed), dtype=pl.UInt64))
             if hit.any():
                 parents = parents.scatter(hit.arg_true(), children.filter(hit))
+        indices = pl.concat([children, parents])
 
-    refs = unique_at(child, pool, pool_seed, pl.concat([children, parents]))
+    refs = _references(child, pool, pool_seed, indices, layout.roots + n)
     return df.with_columns(
         refs.slice(0, m).alias(child), refs.slice(m, m).alias(parent)
     )
