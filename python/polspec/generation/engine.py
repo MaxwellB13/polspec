@@ -243,7 +243,7 @@ _ENGINE_KINDS: dict[DtypeLike, str] = {
 }
 
 
-def _domain(spec: ColSpec) -> pl.Series | None:
+def domain_of(spec: ColSpec) -> pl.Series | None:
     """The finite, typed domain a column draws from, if it has one: the
     values `Domain.of` declares it to hold -- `choices`, an Enum's
     categories, or a finite `format`'s list and its extras -- the one
@@ -288,7 +288,7 @@ def joint_space(spec: ColSpec) -> tuple[int, Callable[[pl.Series], pl.Series]] |
     if spec.rules or spec.derive is not None:
         return None
     dtype = spec.value_dtype
-    domain = _domain(spec)
+    domain = domain_of(spec)
     if domain is not None:
         return len(domain), domain.gather
     if dtype == pl.Boolean:
@@ -359,7 +359,7 @@ def plan_column(name: str, spec: ColSpec) -> tuple[ColumnPlan, pl.Series | None]
         "seed_name": spec.seed_name,
     }
 
-    domain = _domain(spec)
+    domain = domain_of(spec)
     if domain is not None and spec.format is not None and spec.extra_values:
         weights = _extended_weights(
             len(domain) - len(spec.extra_values), tuple(spec.extra_values.values())

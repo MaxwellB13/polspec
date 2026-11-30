@@ -265,55 +265,123 @@ fn uniform(key: u64, position: u64, size: u64) -> u64 {
 /// replacement by `uniform`'s draw keyed by `seed` and the slot, so any
 /// slot anywhere takes the parent the whole forest gives it. The first
 /// `roots` slots of level 1 take one root each, so every root has a child.
+///
+/// `internal`, when not empty, fixes which slots have children by position
+/// (2.3): it gives, for each level `1..depth-1`, how many of its first
+/// slots are internal. A slot below picks among those alone, and the first
+/// of them in its level take one each in order, as level 1 takes the roots
+/// -- so every internal slot has a child and no other slot does. Empty, a
+/// slot past level 1 picks anywhere in the level above (2.2's layout).
 pub fn forest_parents(
     seed: u64,
     slots: &[u64],
     sizes: &[u64],
     roots: u64,
+    internal: &[u64],
 ) -> Result<Vec<u64>, String> {
-    let ends = forest_ends(sizes, roots)?;
-    let total = *ends.last().expect("a forest has a level");
-    if let Some(&bad) = slots.iter().find(|&&s| s >= total) {
-        return Err(format!("slot {bad} is outside a forest of {total} slots"));
+    let forest = Forest::new(sizes, roots, internal)?;
+    if let Some(&bad) = slots.iter().find(|&&s| s >= forest.total) {
+        return Err(format!(
+            "slot {bad} is outside a forest of {} slots",
+            forest.total
+        ));
     }
     let key = uniform_key(seed);
     Ok(slots
         .par_iter()
         .with_min_len(PAR_MIN)
-        .map(|&slot| parent_of(key, slot, &ends, sizes, roots))
+        .map(|&slot| forest.parent_of(key, slot))
         .collect())
 }
 
-/// The forest's level ends (`sizes`' running sums), or why there is no
-/// forest: no root, no level, or an empty one.
-fn forest_ends(sizes: &[u64], roots: u64) -> Result<Vec<u64>, String> {
-    if roots == 0 || sizes.is_empty() || sizes.contains(&0) {
-        return Err("a forest needs a root and a slot at every level".into());
-    }
-    let mut ends = Vec::with_capacity(sizes.len());
-    let mut total = 0u64;
-    for &size in sizes {
-        total = total
-            .checked_add(size)
-            .ok_or_else(|| "a forest holds more slots than a u64 counts".to_string())?;
-        ends.push(total);
-    }
-    Ok(ends)
+/// A forest's levels: their ends (`sizes`' running sums), and for each
+/// level the parents a slot of it picks among -- the first `parents[j]`
+/// references of the level above, the roots for level 1.
+struct Forest {
+    ends: Vec<u64>,
+    parents: Vec<u64>,
+    /// Whether the first slots of every level take one parent each
+    /// (`internal` given), or only level 1's (2.2's layout).
+    positional: bool,
+    roots: u64,
+    total: u64,
 }
 
-/// `slot`'s parent, as `forest_parents` describes it.
-#[inline]
-fn parent_of(key: u64, slot: u64, ends: &[u64], sizes: &[u64], roots: u64) -> u64 {
-    let level = ends.partition_point(|&end| end <= slot);
-    if level == 0 {
-        if slot < roots {
-            slot
-        } else {
-            uniform(key, slot, roots)
+impl Forest {
+    /// The forest, or why there is none: no root, no level, an empty one,
+    /// or internal counts that leave a slot without a child or a parent.
+    fn new(sizes: &[u64], roots: u64, internal: &[u64]) -> Result<Self, String> {
+        if roots == 0 || sizes.is_empty() || sizes.contains(&0) {
+            return Err("a forest needs a root and a slot at every level".into());
         }
-    } else {
-        let above_start = if level >= 2 { ends[level - 2] } else { 0 };
-        roots + above_start + uniform(key, slot, sizes[level - 1])
+        let mut ends = Vec::with_capacity(sizes.len());
+        let mut total = 0u64;
+        for &size in sizes {
+            total = total
+                .checked_add(size)
+                .ok_or_else(|| "a forest holds more slots than a u64 counts".to_string())?;
+            ends.push(total);
+        }
+        let positional = !internal.is_empty();
+        if positional && internal.len() + 1 != sizes.len() {
+            return Err(format!(
+                "a forest of {} levels has {} internal counts, not {}",
+                sizes.len(),
+                internal.len(),
+                sizes.len() - 1
+            ));
+        }
+        if roots > sizes[0] {
+            return Err(format!(
+                "{roots} roots need as many slots at level 1, which holds {}",
+                sizes[0]
+            ));
+        }
+        let mut parents = vec![roots];
+        for (j, &count) in internal.iter().enumerate() {
+            // Level `j + 1` holds `count` internal slots, each the parent
+            // of one of the first `count` slots of level `j + 2`.
+            if count == 0 || count > sizes[j] || count > sizes[j + 1] {
+                return Err(format!(
+                    "level {} cannot hold {count} internal slots: it holds {}, \
+                     and the level below {}",
+                    j + 1,
+                    sizes[j],
+                    sizes[j + 1]
+                ));
+            }
+            parents.push(count);
+        }
+        if !positional {
+            parents.extend_from_slice(&sizes[..sizes.len() - 1]);
+        }
+        Ok(Forest {
+            ends,
+            parents,
+            positional,
+            roots,
+            total,
+        })
+    }
+
+    /// `slot`'s parent, as `forest_parents` describes it.
+    #[inline]
+    fn parent_of(&self, key: u64, slot: u64) -> u64 {
+        let level = self.ends.partition_point(|&end| end <= slot);
+        let start = if level >= 1 { self.ends[level - 1] } else { 0 };
+        let choices = self.parents[level];
+        let position = slot - start;
+        let pick = if (level == 0 || self.positional) && position < choices {
+            position
+        } else {
+            uniform(key, slot, choices)
+        };
+        if level == 0 {
+            pick
+        } else {
+            let above_start = if level >= 2 { self.ends[level - 2] } else { 0 };
+            self.roots + above_start + pick
+        }
     }
 }
 
@@ -329,11 +397,12 @@ pub fn forest_window(
     parent_seed: u64,
     sizes: &[u64],
     roots: u64,
+    internal: &[u64],
     start: u64,
     m: u64,
 ) -> Result<Vec<u64>, String> {
-    let ends = forest_ends(sizes, roots)?;
-    let n = *ends.last().expect("a forest has a level");
+    let forest = Forest::new(sizes, roots, internal)?;
+    let n = forest.total;
     if start.checked_add(m).is_none_or(|end| end > n) {
         return Err(format!(
             "rows {start}..{} are outside a forest of {n} slots",
@@ -358,10 +427,83 @@ pub fn forest_window(
             for ((kid, par), &slot) in kids.iter_mut().zip(pars.iter_mut()).zip(&slots) {
                 let slot = slot as u64;
                 *kid = roots + slot;
-                *par = parent_of(key, slot, &ends, sizes, roots);
+                *par = forest.parent_of(key, slot);
             }
         });
     Ok(out)
+}
+
+/// Each of `slots`' kind in a forest whose slots with children are fixed by
+/// position (`internal`, as `forest_parents` takes it), as an index into the
+/// kind's values: `internal_index` for a slot with children, and for any
+/// other the value whose run of `counts` holds the keyed permutation of its
+/// rank among the slots without children, level by level. `counts` share
+/// out those slots exactly, so each value takes its count, and a slot's
+/// kind is a function of the slot and `seed` alone.
+pub fn forest_kinds(
+    seed: u64,
+    slots: &[u64],
+    sizes: &[u64],
+    internal: &[u64],
+    counts: &[u64],
+    internal_index: u32,
+) -> Result<Vec<u32>, String> {
+    if sizes.is_empty() || sizes.contains(&0) || internal.len() + 1 != sizes.len() {
+        return Err(format!(
+            "a forest of {} levels needs a slot at each, and {} internal counts",
+            sizes.len(),
+            sizes.len().saturating_sub(1)
+        ));
+    }
+    let (mut starts, mut before, mut ends) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut total, mut leaves) = (0u64, 0u64);
+    for (level, &size) in sizes.iter().enumerate() {
+        let inner = internal.get(level).copied().unwrap_or(0);
+        if inner > size {
+            return Err(format!(
+                "level {} holds {size} slots, not {inner} internal ones",
+                level + 1
+            ));
+        }
+        starts.push(total);
+        before.push(leaves);
+        total = total
+            .checked_add(size)
+            .ok_or_else(|| "a forest holds more slots than a u64 counts".to_string())?;
+        leaves += size - inner;
+        ends.push(total);
+    }
+    let mut runs = Vec::with_capacity(counts.len());
+    let mut shared = 0u64;
+    for &count in counts {
+        shared = shared.saturating_add(count);
+        runs.push(shared);
+    }
+    if shared != leaves {
+        return Err(format!(
+            "the kinds share out {shared} slots, and the forest has {leaves}              without children"
+        ));
+    }
+    if let Some(&bad) = slots.iter().find(|&&s| s >= total) {
+        return Err(format!("slot {bad} is outside a forest of {total} slots"));
+    }
+    let permutation = Permutation::new(leaves as u128, seed);
+    Ok(slots
+        .par_iter()
+        .with_min_len(PAR_MIN)
+        .map(|&slot| {
+            let level = ends.partition_point(|&end| end <= slot);
+            let position = slot - starts[level];
+            let inner = internal.get(level).copied().unwrap_or(0);
+            if position < inner {
+                internal_index
+            } else {
+                let rank = before[level] + position - inner;
+                let drawn = permutation.apply(rank as u128) as u64;
+                runs.partition_point(|&end| end <= drawn) as u32
+            }
+        })
+        .collect())
 }
 
 /// Positions `start..start + n` of the permutation of a product space --
@@ -443,18 +585,18 @@ mod tests {
         let roots = 3;
         let rows: Vec<u64> = (0..n).collect();
         let slots = at(n, 11, &rows).unwrap();
-        let parents = forest_parents(12, &slots, &sizes, roots).unwrap();
-        let whole = forest_window(11, 12, &sizes, roots, 0, n).unwrap();
+        let parents = forest_parents(12, &slots, &sizes, roots, &[]).unwrap();
+        let whole = forest_window(11, 12, &sizes, roots, &[], 0, n).unwrap();
         let m = n as usize;
         let kids: Vec<u64> = slots.iter().map(|s| s + roots).collect();
         assert_eq!(whole[..m], kids[..]);
         assert_eq!(whole[m..], parents[..]);
         // A window off the chunk grid is the whole frame's slice there.
-        let part = forest_window(11, 12, &sizes, roots, 4_999, 7_001).unwrap();
+        let part = forest_window(11, 12, &sizes, roots, &[], 4_999, 7_001).unwrap();
         assert_eq!(part[..7_001], kids[4_999..12_000]);
         assert_eq!(part[7_001..], parents[4_999..12_000]);
-        assert!(forest_window(11, 12, &sizes, roots, n - 1, 2).is_err());
-        assert!(forest_window(11, 12, &sizes, 0, 0, 1).is_err());
+        assert!(forest_window(11, 12, &sizes, roots, &[], n - 1, 2).is_err());
+        assert!(forest_window(11, 12, &sizes, 0, &[], 0, 1).is_err());
     }
 
     #[test]
@@ -662,7 +804,7 @@ mod tests {
         let sizes = [5u64, 12, 40];
         let roots = 3;
         let slots: Vec<u64> = (0..57).collect();
-        let parents = forest_parents(9, &slots, &sizes, roots).unwrap();
+        let parents = forest_parents(9, &slots, &sizes, roots, &[]).unwrap();
         for (&slot, &parent) in slots.iter().zip(&parents) {
             if slot < 5 {
                 // Level 1 points at a root; its first `roots` slots, one each.
@@ -680,7 +822,7 @@ mod tests {
             }
         }
         // A slot asked for anywhere, in any order, takes the same parent.
-        let scattered = forest_parents(9, &[56, 0, 20, 56], &sizes, roots).unwrap();
+        let scattered = forest_parents(9, &[56, 0, 20, 56], &sizes, roots, &[]).unwrap();
         assert_eq!(
             scattered,
             vec![parents[56], parents[0], parents[20], parents[56]]
@@ -688,8 +830,70 @@ mod tests {
         // Past level 1, the pick is `uniform`'s in the level above.
         let above = uniform_at(9, &[20], 12).unwrap()[0];
         assert_eq!(parents[20], roots + 5 + above);
-        assert!(forest_parents(9, &[57], &sizes, roots).is_err());
-        assert!(forest_parents(9, &[0], &sizes, 0).is_err());
+        assert!(forest_parents(9, &[57], &sizes, roots, &[]).is_err());
+        assert!(forest_parents(9, &[0], &sizes, 0, &[]).is_err());
+    }
+
+    #[test]
+    fn a_positional_forest_gives_children_to_its_internal_slots_alone() {
+        let sizes = [4u64, 10, 30];
+        let roots = 2;
+        let internal = [3u64, 8];
+        let slots: Vec<u64> = (0..44).collect();
+        let parents = forest_parents(5, &slots, &sizes, roots, &internal).unwrap();
+        let mut children = vec![0usize; (roots + 44) as usize];
+        for &parent in &parents {
+            children[parent as usize] += 1;
+        }
+        // Every root and internal slot has a child, and no other slot does:
+        // level 1's first 3 slots, level 2's first 8.
+        let internal_refs: Vec<u64> = (0..roots)
+            .chain(roots..roots + 3)
+            .chain(roots + 4..roots + 12)
+            .collect();
+        for (reference, &count) in children.iter().enumerate() {
+            let has = internal_refs.contains(&(reference as u64));
+            assert_eq!(count > 0, has, "reference {reference} has {count}");
+        }
+        // The first slots of a level take one internal slot each, in order.
+        assert_eq!(&parents[4..7], &[roots, roots + 1, roots + 2]);
+        assert_eq!(parents[14..22], (roots + 4..roots + 12).collect::<Vec<_>>());
+        // The window agrees with the parents, and a window anywhere with it.
+        let whole = forest_window(3, 5, &sizes, roots, &internal, 0, 44).unwrap();
+        let part = forest_window(3, 5, &sizes, roots, &internal, 7, 20).unwrap();
+        assert_eq!(&part[..20], &whole[7..27]);
+        assert_eq!(&part[20..], &whole[44 + 7..44 + 27]);
+        // Without internal counts, the layout is 2.2's.
+        let plain = forest_parents(5, &slots, &sizes, roots, &[]).unwrap();
+        assert_eq!(&plain[..4], &parents[..4]);
+        assert!(forest_parents(5, &slots, &sizes, roots, &[3]).is_err());
+        assert!(forest_parents(5, &slots, &sizes, roots, &[5, 8]).is_err());
+        assert!(forest_parents(5, &slots, &sizes, roots, &[3, 0]).is_err());
+        assert!(forest_parents(5, &slots, &sizes, 5, &[3, 8]).is_err());
+    }
+
+    #[test]
+    fn a_forests_kinds_are_internal_or_in_exact_shares() {
+        let sizes = [4u64, 10, 30];
+        let internal = [3u64, 8];
+        let slots: Vec<u64> = (0..44).collect();
+        // 33 slots without children: 20 of kind 0, 10 of kind 1, 3 of kind 2.
+        let kinds = forest_kinds(4, &slots, &sizes, &internal, &[20, 10, 3], 2).unwrap();
+        let internal_slots: Vec<u64> = (0..3).chain(4..12).collect();
+        let mut tally = [0usize; 3];
+        for (&slot, &kind) in slots.iter().zip(&kinds) {
+            if internal_slots.contains(&slot) {
+                assert_eq!(kind, 2);
+            } else {
+                tally[kind as usize] += 1;
+            }
+        }
+        assert_eq!(tally, [20, 10, 3]);
+        let scattered = forest_kinds(4, &[40, 0, 13], &sizes, &internal, &[20, 10, 3], 2);
+        assert_eq!(scattered.unwrap(), vec![kinds[40], kinds[0], kinds[13]]);
+        assert!(forest_kinds(4, &slots, &sizes, &internal, &[20, 10], 2).is_err());
+        assert!(forest_kinds(4, &[44], &sizes, &internal, &[20, 10, 3], 2).is_err());
+        assert!(forest_kinds(4, &slots, &sizes, &[3], &[20, 10, 3], 2).is_err());
     }
 
     #[test]

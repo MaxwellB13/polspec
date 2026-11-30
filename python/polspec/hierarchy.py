@@ -28,8 +28,10 @@ Internal: not part of the public API.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from polspec.errors import SpecError
 
@@ -68,6 +70,21 @@ class Hierarchy:
         2.0 did, and generates 2.0's frame exactly; it cannot be streamed.
         Both draw the same shape. *Added in 2.1, which made `"windowed"` the
         default: a 2.0 hierarchy's seeded output changes once.*
+    levels : sequence of float | None
+        Each depth's share of the rows, from the first level below the
+        ultimate parents down: `max_depth` shares, each above zero, summing
+        to 1. Every level holds at least one row, so a chain of exactly
+        `max_depth` still exists. Without it the levels grow geometrically
+        by `branching`. *Since 2.3.*
+    kind : str | None
+        A column the hierarchy writes too, naming what each child is: every
+        child with children of its own takes `internal`, and the others take
+        the column's values in exact shares of its weights. Validation
+        reports a child with children whose kind is not `internal` as
+        `hierarchy_kind`. Given with `internal`. *Since 2.3.*
+    internal : Any
+        The value of `kind` a child with children takes: one of the kind
+        column's values. *Since 2.3.*
 
     Notes
     -----
@@ -75,6 +92,12 @@ class Hierarchy:
     no row of their own -- nothing to point at -- so `n` edges over `R` roots
     need `n + R` distinct references, drawn from the child column's own
     declaration.
+
+    A hierarchy declaring `levels` or `kind` fixes which children have
+    children by position: a level's first `ceil(n_below / branching)` slots,
+    `n_below` the size of the level below, have a child each at least, and
+    no other slot has any. *Since 2.3. Without either, the layout is 2.2's,
+    and a seeded frame is unchanged.*
 
     Examples
     --------
@@ -92,6 +115,9 @@ class Hierarchy:
     branching: float | None = None
     roots: int | None = None
     layout: Literal["windowed", "whole"] = "windowed"
+    levels: tuple[float, ...] | None = None
+    kind: str | None = None
+    internal: Any = None
 
     def __post_init__(self) -> None:
         for label, value in (("child", self.child), ("parent", self.parent)):
@@ -132,8 +158,80 @@ class Hierarchy:
             raise SpecError(
                 f"Hierarchy.layout must be 'windowed' or 'whole', got {self.layout!r}"
             )
+        self._validate_levels()
+        self._validate_kind()
+        if self.positional and self.layout == "whole":
+            raise SpecError(
+                "Hierarchy layout='whole' is 2.0's builder, which neither takes "
+                "levels= nor writes a kind column. Drop layout='whole'."
+            )
+
+    def _validate_levels(self) -> None:
+        levels = self.levels
+        if levels is None:
+            return
+        if isinstance(levels, (str, bytes)) or not isinstance(levels, Sequence):
+            raise SpecError(
+                f"Hierarchy.levels must be a list of shares, got {levels!r}"
+            )
+        shares = tuple(levels)
+        for share in shares:
+            if (
+                isinstance(share, bool)
+                or not isinstance(share, (int, float))
+                or not math.isfinite(share)
+                or share <= 0
+            ):
+                raise SpecError(
+                    f"Hierarchy.levels holds {share!r}: each level's share of "
+                    "the rows must be a number above zero."
+                )
+        if len(shares) != self.max_depth:
+            raise SpecError(
+                f"Hierarchy.levels gives {len(shares)} share(s) for "
+                f"max_depth={self.max_depth}: one per level, from the first "
+                "below the ultimate parents down."
+            )
+        if not math.isclose(sum(shares), 1.0, abs_tol=1e-6):
+            raise SpecError(
+                f"Hierarchy.levels sums to {sum(shares):g}, not 1: the levels "
+                "share out every row between them."
+            )
+        object.__setattr__(self, "levels", tuple(float(v) for v in shares))
+
+    def _validate_kind(self) -> None:
+        if self.kind is None:
+            if self.internal is not None:
+                raise SpecError(
+                    "Hierarchy.internal names the kind of a child with "
+                    "children, but no kind= column is declared to hold it."
+                )
+            return
+        if not isinstance(self.kind, str) or not self.kind:
+            raise SpecError(
+                f"Hierarchy.kind must be a non-empty column name, got {self.kind!r}"
+            )
+        if self.kind in (self.child, self.parent):
+            raise SpecError(
+                f"Hierarchy.kind is {self.kind!r}, one of the link columns. "
+                "Each child's kind needs a column of its own."
+            )
+        if self.internal is None:
+            raise SpecError(
+                f"Hierarchy.kind={self.kind!r} needs internal=: the value a "
+                "child with children of its own takes."
+            )
 
     @property
-    def columns(self) -> tuple[str, str]:
-        """The two columns this declaration writes, child first."""
-        return (self.child, self.parent)
+    def positional(self) -> bool:
+        """Whether which children have children is fixed by position --
+        `levels` or `kind` declared -- rather than left to 2.2's draw."""
+        return self.levels is not None or self.kind is not None
+
+    @property
+    def columns(self) -> tuple[str, ...]:
+        """The columns this declaration writes: child, parent, and the kind
+        column when there is one."""
+        if self.kind is None:
+            return (self.child, self.parent)
+        return (self.child, self.parent, self.kind)

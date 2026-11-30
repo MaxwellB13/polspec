@@ -117,18 +117,21 @@ fn permuted_at(py: Python<'_>, domain: u64, seed: u64, indices: PySeries) -> PyR
 }
 
 /// Each of `slots`' parent in a forest of `sizes` slots per level beneath
-/// `roots` ultimate parents, as a reference index (`UInt64`).
+/// `roots` ultimate parents, as a reference index (`UInt64`); `internal`
+/// fixes which slots have children (2.3), empty for 2.2's layout.
 #[pyfunction]
+#[pyo3(signature = (seed, slots, sizes, roots, internal=Vec::new()))]
 fn forest_parents(
     py: Python<'_>,
     seed: u64,
     slots: PySeries,
     sizes: Vec<u64>,
     roots: u64,
+    internal: Vec<u64>,
 ) -> PyResult<PySeries> {
     let slots = u64_values(&slots)?;
     let values = py
-        .detach(|| permute::forest_parents(seed, &slots, &sizes, roots))
+        .detach(|| permute::forest_parents(seed, &slots, &sizes, roots, &internal))
         .map_err(PyValueError::new_err)?;
     let series = UInt64Chunked::from_vec(PlSmallStr::from_static("parent"), values);
     Ok(PySeries(series.into_series()))
@@ -138,19 +141,44 @@ fn forest_parents(
 /// then each row's parent, as one `UInt64` run of `2 * m` --
 /// `permuted_at` and `forest_parents` in one pass.
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 fn forest_window(
     py: Python<'_>,
     rows_seed: u64,
     parent_seed: u64,
     sizes: Vec<u64>,
     roots: u64,
+    internal: Vec<u64>,
     start: u64,
     m: u64,
 ) -> PyResult<PySeries> {
     let values = py
-        .detach(|| permute::forest_window(rows_seed, parent_seed, &sizes, roots, start, m))
+        .detach(|| {
+            permute::forest_window(rows_seed, parent_seed, &sizes, roots, &internal, start, m)
+        })
         .map_err(PyValueError::new_err)?;
     let series = UInt64Chunked::from_vec(PlSmallStr::from_static("reference"), values);
+    Ok(PySeries(series.into_series()))
+}
+
+/// Each of `slots`' kind in a positional forest, as a `UInt32` index into
+/// the kind's values: `internal_index` for a slot with children, the
+/// others in exact `counts`.
+#[pyfunction]
+fn forest_kinds(
+    py: Python<'_>,
+    seed: u64,
+    slots: PySeries,
+    sizes: Vec<u64>,
+    internal: Vec<u64>,
+    counts: Vec<u64>,
+    internal_index: u32,
+) -> PyResult<PySeries> {
+    let slots = u64_values(&slots)?;
+    let values = py
+        .detach(|| permute::forest_kinds(seed, &slots, &sizes, &internal, &counts, internal_index))
+        .map_err(PyValueError::new_err)?;
+    let series = UInt32Chunked::from_vec(PlSmallStr::from_static("kind"), values);
     Ok(PySeries(series.into_series()))
 }
 
@@ -439,5 +467,6 @@ fn _polspec(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(unique_values_at, m)?)?;
     m.add_function(wrap_pyfunction!(forest_parents, m)?)?;
     m.add_function(wrap_pyfunction!(forest_window, m)?)?;
+    m.add_function(wrap_pyfunction!(forest_kinds, m)?)?;
     Ok(())
 }

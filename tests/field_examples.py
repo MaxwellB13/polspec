@@ -111,6 +111,7 @@ def _tree(**changes) -> TableSpec:
         "node": ColSpec(pl.String),
         "up": ColSpec(pl.String),
         "other": ColSpec(pl.String),
+        "sort": ColSpec(pl.Enum(["dir", "file"])),
     }
     hierarchy = {"child": "node", "parent": "up", "max_depth": 3, **changes}
     return TableSpec("Tree", columns, hierarchy=Hierarchy(**hierarchy))
@@ -175,5 +176,11 @@ TABLE_FIELDS: dict[type, dict[str, tuple[TableSpec, TableSpec]]] = {
         "branching": (_tree(), _tree(branching=2.0)),
         "roots": (_tree(), _tree(roots=5)),
         "layout": (_tree(), _tree(layout="whole")),
+        "levels": (_tree(), _tree(levels=[0.6, 0.3, 0.1])),
+        "kind": (_tree(), _tree(kind="sort", internal="dir")),
+        "internal": (
+            _tree(kind="sort", internal="dir"),
+            _tree(kind="sort", internal="file"),
+        ),
     },
 }

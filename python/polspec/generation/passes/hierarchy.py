@@ -17,15 +17,22 @@ import dataclasses
 import functools
 import math
 import random
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import polars as pl
 
 from polspec import frames
-from polspec._ffi import column_plan, forest_parents, forest_window, permuted_at
+from polspec._ffi import (
+    column_plan,
+    forest_kinds,
+    forest_parents,
+    forest_window,
+    permuted_at,
+)
 from polspec._ffi import generate_dataframe as _generate_dataframe
 from polspec.errors import GenerationError
-from polspec.generation.engine import generate_random, unique_at
+from polspec.generation.engine import domain_of, generate_random, unique_at
 from polspec.generation.seeds import pass_seed
 from polspec.hierarchy import Hierarchy
 
@@ -96,21 +103,24 @@ def _level_sizes(
             f"reach that depth, and {n} were asked for. Generate more rows, or "
             "declare a shallower max_depth."
         )
-    branching = _effective_branching(hierarchy, n)
-    weights = [branching**k for k in range(1, depth + 1)]
-    total = sum(weights)
-    sizes = [max(1, int(n * w / total)) for w in weights]
+    if hierarchy.levels is not None:
+        sizes = _shared_sizes(hierarchy.levels, n)
+    else:
+        branching = _effective_branching(hierarchy, n)
+        weights = [branching**k for k in range(1, depth + 1)]
+        total = sum(weights)
+        sizes = [max(1, int(n * w / total)) for w in weights]
 
-    # Rounding and the floor of one leave the total adrift; settle the
-    # difference at the widest level, where one reference either way is least
-    # visible in the shape.
-    while sum(sizes) > n:
-        widest = sizes.index(max(sizes))
-        if sizes[widest] == 1:
-            break  # every level is minimal; `n >= depth` guarantees this fits
-        sizes[widest] -= 1
-    if sum(sizes) < n:
-        sizes[sizes.index(max(sizes))] += n - sum(sizes)
+        # Rounding and the floor of one leave the total adrift; settle the
+        # difference at the widest level, where one reference either way is
+        # least visible in the shape.
+        while sum(sizes) > n:
+            widest = sizes.index(max(sizes))
+            if sizes[widest] == 1:
+                break  # every level is minimal; `n >= depth` guarantees this fits
+            sizes[widest] -= 1
+        if sum(sizes) < n:
+            sizes[sizes.index(max(sizes))] += n - sum(sizes)
     roots = hierarchy.roots
     if room_for_roots and roots is not None and sizes[0] < roots:
         if n < roots + depth - 1:
@@ -127,6 +137,47 @@ def _level_sizes(
             sizes[widest] -= 1
             sizes[0] += 1
     return sizes
+
+
+def exact_counts(shares: Sequence[float], total: int) -> list[int]:
+    """`total` split in proportion to `shares`, exactly: each its floor,
+    and what the floors leave one each to the largest remainders, the
+    earlier first on a tie."""
+    whole = sum(shares)
+    raw = [total * share / whole for share in shares]
+    counts = [math.floor(r) for r in raw]
+    by_remainder = sorted(range(len(raw)), key=lambda i: (counts[i] - raw[i], i))
+    for i in by_remainder[: total - sum(counts)]:
+        counts[i] += 1
+    return counts
+
+
+def _shared_sizes(shares: Sequence[float], n: int) -> list[int]:
+    """`levels`' sizes: `n` rows in exact shares, each level at least one
+    row -- what a level lifted to one takes from the widest of the others."""
+    sizes = [max(1, count) for count in exact_counts(shares, n)]
+    while sum(sizes) > n:
+        sizes[sizes.index(max(sizes))] -= 1
+    return sizes
+
+
+def _internal_counts(
+    hierarchy: Hierarchy, n: int, sizes: list[int], roots: int
+) -> list[int]:
+    """How many of each level's first slots have children, but the last
+    level's, which has none: `ceil(size of the level below / branching)`,
+    and no more than the level holds. `branching` is the declared one, or
+    -- with `roots` fixed instead -- level 1's children per root."""
+    if hierarchy.branching is not None:
+        branching = hierarchy.branching
+    elif hierarchy.roots is not None:
+        branching = max(1.0, sizes[0] / roots)
+    else:
+        branching = 3.0
+    return [
+        max(1, min(sizes[k - 1], math.ceil(sizes[k] / branching)))
+        for k in range(1, len(sizes))
+    ]
 
 
 def _root_count(hierarchy: Hierarchy, n: int, level_sizes: list[int]) -> int:
@@ -386,6 +437,14 @@ class _Layout:
             [start + size for start, size in zip(self.starts, self.sizes, strict=True)],
             dtype=pl.UInt64,
         )
+        # Each level's count of slots with children, but the last's: fixed
+        # by position (2.3) when the declaration asks, and empty for 2.2's
+        # layout, where a slot past level 1 picks anywhere above.
+        self.internal = (
+            _internal_counts(hierarchy, n, self.sizes, self.roots)
+            if hierarchy.positional
+            else []
+        )
         self.n = n
         self.rows_key = pass_seed(seed, "rows")
         self.parent_key = pass_seed(seed, "parents")
@@ -394,16 +453,56 @@ class _Layout:
         """Each slot's parent, as a reference index: a root's for a slot at
         level 1 -- the first `roots` of them one root each, so every root
         has a child -- and a reference one level up otherwise, picked with
-        replacement by the slot and the seed alone."""
-        return forest_parents(self.parent_key, slots, self.sizes, self.roots)
+        replacement by the slot and the seed alone; among the level's
+        internal slots, the first of the level below one each, when they
+        are fixed."""
+        return forest_parents(
+            self.parent_key, slots, self.sizes, self.roots, self.internal
+        )
 
     def window(self, start: int, m: int) -> pl.Series:
         """Rows `[start, start + m)`: each row's child reference index, then
         each row's parent -- `roots` plus its slot, and `parent_refs` of
         that slot -- as one run of `2 * m`."""
         return forest_window(
-            self.rows_key, self.parent_key, self.sizes, self.roots, start, m
+            self.rows_key,
+            self.parent_key,
+            self.sizes,
+            self.roots,
+            self.internal,
+            start,
+            m,
         )
+
+
+def _kinds(
+    layout: _Layout,
+    hierarchy: Hierarchy,
+    spec: ColSpec,
+    slots: pl.Series,
+    seed: int,
+) -> pl.Series:
+    """Each slot's kind: `internal` for one with children, and for any
+    other the kind column's values in exact shares of its weights over all
+    the frame's slots without children, one's from its rank among them
+    through a keyed permutation -- so a window takes the kinds the whole
+    frame gives its slots."""
+    domain = domain_of(spec)
+    if domain is None:  # the spec refuses a kind column without one
+        raise GenerationError(f"Hierarchy.kind {hierarchy.kind!r} has no values")
+    weights = spec.weights
+    if weights is None or len(weights) != domain.len():
+        weights = (1.0,) * domain.len()
+    leaves = layout.n - sum(layout.internal)
+    index = forest_kinds(
+        pass_seed(seed, "kind"),
+        slots,
+        layout.sizes,
+        layout.internal,
+        exact_counts(weights, leaves),
+        domain.to_list().index(hierarchy.internal),
+    )
+    return domain.gather(index)
 
 
 def _windowed_cycle_edits(
@@ -559,6 +658,9 @@ def apply_windowed_hierarchy(
         indices = pl.concat([children, parents])
 
     refs = _references(child, pool, pool_seed, indices, layout.roots + n)
-    return df.with_columns(
-        refs.slice(0, m).alias(child), refs.slice(m, m).alias(parent)
-    )
+    written = [refs.slice(0, m).alias(child), refs.slice(m, m).alias(parent)]
+    if hierarchy.kind is not None:
+        slots = indices.slice(0, m) - layout.roots
+        kinds = _kinds(layout, hierarchy, columns[hierarchy.kind], slots, seed)
+        written.append(kinds.alias(hierarchy.kind))
+    return df.with_columns(written)

@@ -715,8 +715,9 @@ class TableSpec:
             raise SpecError(
                 f"TableSpec.hierarchy must be a Hierarchy, got {type(h).__name__}"
             )
-        for label, name in (("child", h.child), ("parent", h.parent)):
-            if name not in self.columns:
+        named = (("child", h.child), ("parent", h.parent), ("kind", h.kind))
+        for label, name in named:
+            if name is not None and name not in self.columns:
                 raise SpecError(
                     f"Hierarchy.{label} references unknown column {name!r} on "
                     f"{self.name}"
@@ -753,6 +754,30 @@ class TableSpec:
                 "unique=True, but a reference with more than one child appears "
                 "in the parent column once per child. Declare unique=True on "
                 f"the child column ({h.child!r}) instead, where it is true."
+            )
+        if h.kind is not None:
+            self._validate_hierarchy_kind(h)
+
+    def _validate_hierarchy_kind(self, h: Hierarchy) -> None:
+        """The kind column holds a finite set of values, `internal` among
+        them, and repeats: the hierarchy writes each child's kind from it."""
+        spec = self.columns[str(h.kind)]
+        values = Domain.of(spec).values
+        if values is None:
+            raise SpecError(
+                f"Hierarchy.kind {h.kind!r} on {self.name} has no finite set of "
+                "values to write: declare its choices, or an Enum dtype."
+            )
+        if h.internal not in values:
+            raise SpecError(
+                f"Hierarchy.internal {h.internal!r} is not one of kind column "
+                f"{h.kind!r}'s values on {self.name}: {list(values)}"
+            )
+        if spec.unique:
+            raise SpecError(
+                f"Hierarchy.kind {h.kind!r} on {self.name} is declared "
+                "unique=True, but every child with children takes the same "
+                f"kind, {h.internal!r}."
             )
 
     def _validate_pass_order(self) -> None:
@@ -1032,11 +1057,7 @@ class TableSpec:
             "foreign_keys": tuple(
                 fk for fk in self.foreign_keys if not dropped & set(fk.columns)
             ),
-            "hierarchy": (
-                None
-                if self.hierarchy is not None and dropped & set(self.hierarchy.columns)
-                else self.hierarchy
-            ),
+            "hierarchy": _hierarchy_without(self.hierarchy, dropped),
             **(
                 {"order_by": (), "descending": (), "order": "sorted"}
                 if dropped & set(self.order_by)
@@ -1127,6 +1148,7 @@ class TableSpec:
                 hierarchy,
                 child=new_name(hierarchy.child),
                 parent=new_name(hierarchy.parent),
+                kind=None if hierarchy.kind is None else new_name(hierarchy.kind),
             )
         return dataclasses.replace(
             self,
@@ -1240,6 +1262,18 @@ class TableSpec:
                     choices=pool_of(catspec, key) or spec.choices,
                 )
         return dataclasses.replace(self, columns=new_columns)
+
+
+def _hierarchy_without(
+    hierarchy: Hierarchy | None, dropped: set[str]
+) -> Hierarchy | None:
+    """`hierarchy` once `dropped` columns are gone: none without a link
+    column, and without its kind once the kind column goes."""
+    if hierarchy is None or dropped & {hierarchy.child, hierarchy.parent}:
+        return None
+    if hierarchy.kind in dropped:
+        return dataclasses.replace(hierarchy, kind=None, internal=None)
+    return hierarchy
 
 
 def _listed(names: tuple[str | Sequence[str], ...]) -> tuple[str, ...]:

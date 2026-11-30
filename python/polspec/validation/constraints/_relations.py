@@ -206,6 +206,34 @@ class _SingleParent(Constraint):
         )
 
 
+@dataclass(kw_only=True)
+class _Kind(Constraint):
+    """Every child with children of its own is of the `internal` kind."""
+
+    hierarchy: Hierarchy
+    code: FindingCode = "hierarchy_kind"
+
+    def involved(self) -> tuple[str, ...]:
+        return self.hierarchy.columns
+
+    def message(self, count: int, samples: list, stats: dict[str, list]) -> str:
+        h = self.hierarchy
+        return (
+            f"Column '{h.kind}': a child with children of its own is "
+            f"{h.internal!r}, but {count} row(s) whose {h.child} appears in "
+            f"{h.parent} are another kind. Samples: {samples}"
+        )
+
+    def details(self, stats: dict[str, list]) -> dict[str, Any]:
+        h = self.hierarchy
+        return {
+            "child": h.child,
+            "parent": h.parent,
+            "kind": h.kind,
+            "internal": h.internal,
+        }
+
+
 def hierarchy_constraints(
     hierarchy: Hierarchy, df_col_names: Sequence[str]
 ) -> list[Constraint]:
@@ -213,7 +241,7 @@ def hierarchy_constraints(
     if hierarchy.child not in df_col_names:
         return []
     column = frames.column(hierarchy.child)
-    return [
+    constraints: list[Constraint] = [
         _SingleParent(
             key=f"{hierarchy.child}__single_parent",
             mask=column.is_not_null() & column.is_duplicated(),
@@ -221,6 +249,28 @@ def hierarchy_constraints(
             column=hierarchy.child,
         )
     ]
+    kind = hierarchy.kind
+    if kind is not None and all(c in df_col_names for c in hierarchy.columns):
+        # A row pointing at itself is a self-reference, reported as one:
+        # it gives its child no child of its own here.
+        parent = frames.column(hierarchy.parent)
+        parents = parent.filter(parent != column).implode()
+        has_children = column.is_in(parents)
+        internal = hierarchy.internal
+        kinds = frames.column(kind)
+        # A textual kind compares as text, so an Enum read back as a String
+        # is the same kind.
+        if isinstance(internal, str):
+            kinds = kinds.cast(pl.String)
+        constraints.append(
+            _Kind(
+                key=f"hierarchy:{kind}__kind",
+                mask=has_children & kinds.ne_missing(pl.lit(internal)),
+                sample_expr=column,
+                hierarchy=hierarchy,
+            )
+        )
+    return constraints
 
 
 def _step(walk: pl.DataFrame, by: pl.DataFrame) -> pl.DataFrame:

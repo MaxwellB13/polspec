@@ -250,6 +250,26 @@ class LinkedInt(FrameSpec):
     __hierarchy__ = Hierarchy(child="node", parent="parent", max_depth=5)
 
 
+class LinkedKind(FrameSpec):
+    """`LinkedInt` with its layout fixed by position (2.3): levels by share,
+    and a kind column written with the links."""
+
+    node = ColSpec(pl.Int64, unique=True)
+    parent = ColSpec(pl.Int64, nullable=True)
+    kind = ColSpec(
+        pl.Enum(["file", "link", "folder"]),
+        choices={"file": 0.8, "link": 0.15, "folder": 0.05},
+    )
+    __hierarchy__ = Hierarchy(
+        child="node",
+        parent="parent",
+        max_depth=5,
+        levels=[0.6, 0.2, 0.1, 0.06, 0.04],
+        kind="kind",
+        internal="folder",
+    )
+
+
 class LinkedWhole(Linked):
     """`Linked` laid out over the whole frame at once: 2.0's builder, which
     2.1's windowed default is measured against."""
@@ -685,6 +705,7 @@ CASES: tuple[Case, ...] = (
     Case("hierarchy", "regression", (100_000, 1_000_000), _polspec(Linked)),
     Case("hierarchy_whole", "regression", (100_000, 1_000_000), _polspec(LinkedWhole)),
     Case("hierarchy_int", "regression", (100_000, 1_000_000), _polspec(LinkedInt)),
+    Case("hierarchy_kind", "regression", (100_000, 1_000_000), _polspec(LinkedKind)),
     Case(
         "hierarchy_batches_10k",
         "regression",

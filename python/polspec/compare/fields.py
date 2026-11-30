@@ -1145,7 +1145,7 @@ def _compare_hierarchy(old: TableSpec, new: TableSpec) -> list[DriftFinding]:
         [old.hierarchy] if old.hierarchy is not None else [],
         [new.hierarchy] if new.hierarchy is not None else [],
         lambda h: f"{h.child}->{h.parent}",
-        lambda h: (h.child, h.parent),
+        lambda h: h.columns,
     )
 
 
