@@ -36,7 +36,7 @@ from polspec.foreign_key import (
     default_polymorphic_name,
 )
 from polspec.hierarchy import Hierarchy
-from polspec.pass_order import ordered_passes, passes_of
+from polspec.pass_order import ordered_passes, passes_of, ranks_branches
 from polspec.spec import ColSpec, check_description, column_kind, is_dtype
 
 if TYPE_CHECKING:
@@ -738,8 +738,9 @@ class TableSpec:
         finite set of values each with an entry and none without one, each
         branch is a key `_validate_key` accepts, and nothing else writes
         the key's column -- but the hierarchy, whose child column a key
-        keyed by its kind supplies (`_tree_key_problem`). A unique key
-        writes `on` too, in exact shares, so nothing else may write that."""
+        keyed by its kind supplies (`_tree_key_problem`). A key drawing its
+        branches distinct (`ranks_branches`) writes `on` too, in exact
+        shares, so nothing else may write that."""
         taken = {fk.name for fk in self.foreign_keys}
         written = {c for fk in self.foreign_keys for c in fk.columns}
         h = self.hierarchy
@@ -792,7 +793,7 @@ class TableSpec:
                     f"{label} keys {key.column!r}, but {problem}. Drop one of the two."
                 )
             written.add(key.column)
-            if column.unique and not in_tree:
+            if ranks_branches(self, key) and not in_tree:
                 on = self.columns[key.on]
                 problem = None
                 if key.on in written:
@@ -804,11 +805,20 @@ class TableSpec:
                 elif on.unique:
                     problem = "it is unique, and each value names many rows"
                 if problem is not None:
+                    held = (
+                        f"keys the unique column {key.column!r}"
+                        if column.unique
+                        else f"keys {key.column!r}, unique together with {key.on!r}"
+                    )
+                    undo = (
+                        f"{key.column!r}'s unique=True"
+                        if column.unique
+                        else "the __unique_together__ group"
+                    )
                     raise SpecError(
-                        f"{label} keys the unique column {key.column!r}, so it "
-                        f"writes {key.on!r} itself, in exact shares of its "
-                        f"weights -- but {problem}. Drop one of the two, or "
-                        f"the key's unique=True."
+                        f"{label} {held}, so it writes {key.on!r} itself, in "
+                        f"exact shares of its weights -- but {problem}. Drop "
+                        f"one of the two, or {undo}."
                     )
                 written.add(key.on)
             for fk in key.branches.values():

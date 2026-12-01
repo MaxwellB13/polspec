@@ -126,9 +126,9 @@ def passes_of(spec: TableSpec) -> list[Pass]:
     for key in spec.polymorphic_keys:
         if key is tree_key:
             continue  # the hierarchy's pass writes its column, by its kind
-        # A unique key writes its `on` too, in exact shares, to rank each
-        # branch's rows; any other reads the `on` drawn.
-        unique = spec.columns[key.column].unique
+        # A key drawing each branch's rows distinct writes its `on` too, in
+        # exact shares, to rank them; any other reads the `on` drawn.
+        unique = ranks_branches(spec, key)
         passes.append(
             Pass(
                 key=f"poly:{key.name}",
@@ -156,6 +156,8 @@ def passes_of(spec: TableSpec) -> list[Pass]:
         members = tuple(group)
         if any(spec.columns[m].unique for m in members):
             continue  # one distinct member already makes the combination distinct
+        if keyed_apart(spec, members):
+            continue  # a polymorphic key draws the pair distinct already
         passes.append(
             Pass(
                 key=f"unique_together:{index}",
@@ -195,18 +197,42 @@ def hierarchy_polymorphic(spec: TableSpec) -> PolymorphicKey | None:
     return None
 
 
+def ranks_branches(spec: TableSpec, key: PolymorphicKey) -> bool:
+    """Whether `key` draws each branch's rows without replacement: its
+    column is unique, or `(on, column)` is a `__unique_together__` group --
+    a row known by its kind and key together (2.3). Either way it writes
+    `on` itself, in exact shares, to rank each branch's rows."""
+    if spec.columns[key.column].unique:
+        return True
+    pair = {key.on, key.column}
+    return any(set(group) == pair for group in spec.unique_together)
+
+
+def keyed_apart(spec: TableSpec, members: Sequence[str]) -> bool:
+    """Whether a `__unique_together__` group is distinct by construction: it
+    holds a polymorphic key's `(on, column)`, which the key draws distinct
+    (`ranks_branches`), so the group's own pass has nothing to repair."""
+    tree_key = hierarchy_polymorphic(spec)
+    return any(
+        key is not tree_key
+        and {key.on, key.column} <= set(members)
+        and ranks_branches(spec, key)
+        for key in spec.polymorphic_keys
+    )
+
+
 def rewritable_members(spec: TableSpec, members: Sequence[str]) -> frozenset[str]:
     """The columns of a composite key a repair may resample.
 
     A foreign-keyed column is off limits: replacing its value would break the
-    referential integrity the key just established. What is left is what the
-    repair has to work with, and an empty set means it has nothing.
+    referential integrity the key just established. So is a polymorphic
+    key's `on`, which would move a row to a branch its key is not from.
+    What is left is what the repair has to work with, and an empty set means
+    it has nothing.
     """
     keyed = {column for fk in spec.foreign_keys for column in fk.columns}
     for key in spec.polymorphic_keys:
-        keyed.add(key.column)
-        if spec.columns[key.column].unique:
-            keyed.add(key.on)
+        keyed |= {key.column, key.on}
     return frozenset(m for m in members if m not in keyed)
 
 

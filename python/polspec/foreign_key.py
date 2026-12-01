@@ -210,7 +210,9 @@ class PolymorphicKey:
     Generation draws each row's key from the table its `on` value names,
     when `references=` gives it; a `None` branch, or a table not given,
     keeps the column's own draw. A unique `column` writes `on` too, in
-    exact shares of its weights, and needs the tables' keys disjoint. On
+    exact shares of its weights, and needs the tables' keys disjoint; with
+    `(on, column)` in `unique_together` instead, each branch's keys are
+    distinct and the tables may share keys. On
     a hierarchy's child column, keyed by the hierarchy's `kind`, it
     supplies the hierarchy's references.
 

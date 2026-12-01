@@ -533,3 +533,143 @@ class Employees(FrameSpec):
 
     The check needs both specs, so a key naming its target as a string is
     checked when a [`Registry`](registry.md) resolves it, not before.
+
+### One of several tables — `PolymorphicKey`
+
+Some columns hold a key into one of several tables, and another column of the
+row says which. A comment is on a post or a photo:
+
+```python
+from polspec import PolymorphicKey
+
+
+class Posts(FrameSpec):
+    post_id = ColSpec(pl.Int64, bounds=(1, 99_999), unique=True)
+
+
+class Photos(FrameSpec):
+    photo_id = ColSpec(pl.Int64, bounds=(100_000, 199_999), unique=True)
+
+
+class Comments(FrameSpec):
+    subject_type = ColSpec(
+        pl.String, choices={"post": 0.70, "photo": 0.25, "video": 0.05}
+    )
+    subject_id = ColSpec(pl.Int64)
+
+    __foreign_keys__ = [
+        PolymorphicKey("subject_id", on="subject_type", targets={
+            "post": (Posts, "post_id"),
+            "photo": (Photos, "photo_id"),
+            "video": None,
+        }),
+    ]
+```
+
+`on` names the column that picks the table. It must have a finite set of
+values (`choices`, an `Enum` or a `Boolean`), and every value needs an
+entry. An entry is a target, `(Spec, "column")`, or `None` for a table not
+modelled yet. A value without an entry is refused, as is an entry for a
+value `on` never takes.
+
+Validation checks each branch as a foreign key over its own rows, and reports
+a missing key as a `foreign_key` finding whose `details` name the branch. A
+`None` branch is not checked. A row whose key or `on` is null is exempt.
+
+```python
+posts = Posts.generate(1_000, seed=1)
+photos = Photos.generate(400, seed=2)
+social = {Posts: posts, Photos: photos}
+
+comments = Comments.generate(5_000, seed=3, references=social)
+Comments.validate(comments, references=social)
+
+moved = comments.with_columns(
+    subject_id=pl.when(pl.col("subject_type") == "photo")
+    .then(pl.col("subject_id") + 500_000)
+    .otherwise(pl.col("subject_id"))
+)
+finding = Comments.inspect(moved, references=social).findings[0]
+finding.code, finding.details["value"]  # ('foreign_key', 'photo')
+```
+
+Generation draws each row's key from the table its `on` value names, with
+replacement. Each branch draws with a seed of its own, so adding a branch
+leaves every other branch's rows as they were. A `None` branch, or a table
+`references=` does not give, keeps the column's own draw. A
+[`Registry`](registry.md) generates every target before the spec that
+points at it. *Since 2.3.*
+
+#### When each key appears once
+
+A unique key column makes the key write `on` itself, in exact shares of its
+weights, and then gives each branch's rows distinct keys from its table:
+
+```python
+class Likes(FrameSpec):
+    subject_type = ColSpec(pl.String, choices={"post": 0.7, "photo": 0.3})
+    subject_id = ColSpec(pl.Int64, unique=True)
+
+    __foreign_keys__ = [
+        PolymorphicKey("subject_id", on="subject_type", targets={
+            "post": (Posts, "post_id"),
+            "photo": (Photos, "photo_id"),
+        }),
+    ]
+
+
+likes = Likes.generate(1_000, seed=4, references=social)
+likes["subject_type"].value_counts()  # 700 posts, 300 photos, exactly
+```
+
+A table too small for its branch's share is refused before any row is drawn:
+
+<!-- docs: raises -->
+```python
+Likes.generate(1_500, seed=4, references=social)
+# GenerationError: Likes needs 1,050 distinct Posts keys for
+# subject_type='post', and Posts offers 1,000: ...
+```
+
+Each row's key comes from its own branch's table, so a unique column needs
+the tables to hold different keys. If two tables share keys, generation
+refuses and says how many they share. When a row is really identified by
+its kind and key together, which is often the case when the tables number
+their rows from 1, declare that pair unique instead. The key then draws each
+branch's rows distinct and lets the tables overlap:
+
+```python
+class Pins(FrameSpec):
+    subject_type = ColSpec(pl.String, choices={"post": 0.7, "photo": 0.3})
+    subject_id = ColSpec(pl.Int64)
+
+    __unique_together__ = [("subject_type", "subject_id")]
+    __foreign_keys__ = [
+        PolymorphicKey("subject_id", on="subject_type", targets={
+            "post": (Posts, "post_id"),
+            "photo": (Photos, "photo_id"),
+        }),
+    ]
+
+
+Pins.generate(1_000, seed=5, references=social)
+```
+
+Either way the key writes `on`, so nothing else may write it: no rule, no
+derivation, no other key, and `on` cannot itself be unique. Because the
+shares are exact over the rows asked for, `checks=True` is refused beside
+such a key.
+
+Two things the key does not change:
+
+- **Rows it does not key.** In a unique column, the rows of a `None` branch,
+  or of a table not given, keep the column's own draw. That draw can collide
+  with a table's keys. Declare the column so it cannot, for example with a
+  pattern or range of its own.
+- **The column's declaration.** A `pattern` or `string_length` on the key
+  column applies to every row, keys from the tables included. Declare one
+  that all the tables' keys match.
+
+A key on a [hierarchy's](hierarchies.md#a-link-table-over-other-tables) child
+column, keyed by the hierarchy's kind, supplies the hierarchy's references
+instead: see there.
