@@ -31,7 +31,7 @@ from polspec.checks import Check, failure_mask
 from polspec.errors import GenerationError, SpecError
 from polspec.frames import Method
 from polspec.generation.passes.unique_together import joint_spaces
-from polspec.pass_order import rewritable_members
+from polspec.pass_order import keyed_apart, ranks_branches, rewritable_members
 from polspec.tablespec import TableSpec
 
 __all__ = [
@@ -119,9 +119,9 @@ def why_unkeepable(
             "a foreign key into its own rows would point at rows that taking "
             "out the failures removes"
         )
-    if any(spec.columns[key.column].unique for key in spec.polymorphic_keys):
+    if any(ranks_branches(spec, key) for key in spec.polymorphic_keys):
         return (
-            "a unique PolymorphicKey shares its `on` column out exactly over "
+            "a PolymorphicKey drawing each branch's keys distinct shares its `on` column out exactly over "
             "n rows, and keeping checks reads rows past them, which have no "
             "share"
         )
@@ -203,7 +203,7 @@ def reads_in_pieces(spec: TableSpec) -> bool:
     return all(
         joint_spaces(columns, list(group), rewritable_members(spec, group)) is not None
         for group in spec.unique_together
-        if not any(columns[m].unique for m in group)
+        if not any(columns[m].unique for m in group) and not keyed_apart(spec, group)
     )
 
 

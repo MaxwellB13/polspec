@@ -280,6 +280,79 @@ def test_tables_sharing_keys_are_refused_with_a_count():
         next(Either.generate_batches(100, seed=SEED, references=given))
 
 
+class Left(FrameSpec):
+    id = ColSpec(pl.Int64, unique=True, bounds=(0, 999))
+
+
+class Right(FrameSpec):
+    id = ColSpec(pl.Int64, unique=True, bounds=(500, 1_499))
+
+
+class Pair(FrameSpec):
+    """Known by side and key together, as the overlap refusal advises."""
+
+    side = ColSpec(pl.Enum(["left", "right"]), choices={"left": 0.7, "right": 0.3})
+    ref = ColSpec(pl.Int64)
+    note = ColSpec(pl.String, string_length=(1, 1))
+    __unique_together__ = [("side", "ref")]
+    __foreign_keys__ = [
+        PolymorphicKey(
+            "ref", on="side", targets={"left": (Left, "id"), "right": (Right, "id")}
+        )
+    ]
+
+
+@pytest.fixture(scope="module")
+def sides() -> dict[str, pl.DataFrame]:
+    return {
+        "Left": Left.generate(1_000, seed=1),
+        "Right": Right.generate(1_000, seed=2),
+    }
+
+
+def test_a_key_unique_with_its_kind_draws_each_branch_distinct(sides):
+    frame = Pair.generate(1_400, seed=SEED, references=sides)
+    assert frame.select("side", "ref").is_unique().all()
+    assert not frame["ref"].is_unique().all()  # the tables overlap
+    assert frame["side"].value_counts().sort("side")["count"].to_list() == [980, 420]
+    Pair.validate(frame, references=sides)
+    streamed = Pair.generate_batches(1_400, batch_size=333, seed=SEED, references=sides)
+    assert pl.concat(list(streamed)).equals(frame)
+
+
+def test_a_key_unique_with_its_kind_needs_enough_of_each(sides):
+    with pytest.raises(
+        GenerationError,
+        match=r"needs 1,050 distinct Left keys for side='left', and Left offers 1,000",
+    ):
+        Pair.generate(1_500, seed=SEED, references=sides)
+
+
+def test_a_wider_composite_key_beside_a_polymorphic_key_is_repaired(sides):
+    """A group holding the key and its kind with another column: the repair
+    rewrites the other column only, after the key is drawn."""
+
+    class Wider(FrameSpec):
+        side = Pair.side
+        ref = Pair.ref
+        note = Pair.note
+        __unique_together__ = [("side", "ref", "note")]
+        __foreign_keys__ = Pair.spec.polymorphic_keys
+
+    frame = Wider.generate(2_000, seed=SEED, references=sides)
+    Wider.validate(frame, references=sides)
+
+
+def test_a_key_unique_with_its_kind_writes_its_kind():
+    with pytest.raises(SpecError, match=r"unique together with 'kind'.*it is unique"):
+        TableSpec(
+            "T",
+            {"kind": ColSpec(KINDS, unique=True), "item": ColSpec(pl.String)},
+            foreign_keys=[PolymorphicKey("item", on="kind", targets=TARGETS)],
+            unique_together=[("kind", "item")],
+        )
+
+
 def test_a_unique_key_cannot_keep_checks(tables):
     class Checked(Pinned):
         __checks__ = [Check(col("item_kind") != "link", name="no_links")]

@@ -1,13 +1,14 @@
 """A `PolymorphicKey` alone, over declarations nobody wrote down (2.3).
 
-Hypothesis draws the kinds' weights, whether the key is unique, whether
+Hypothesis draws the kinds' weights, whether the key is unique -- alone,
+or together with its kind -- whether
 the kind is nullable, which kinds have a table, a row count, a batch size
 and a seed, and every frame must
 
 - hold each kind's keys to its table, and a kind without one to the
   column's own draw;
 - with a unique key, give each kind its exact share of the rows -- null
-  included -- and no key twice;
+  included -- and no key twice (no pair twice, unique with its kind);
 - stream as its whole frame, at any batch size.
 """
 
@@ -52,7 +53,7 @@ TABLES = {
     weights=st.lists(st.floats(0.0, 1.0), min_size=3, max_size=3).filter(
         lambda w: sum(w) > 0
     ),
-    unique=st.booleans(),
+    unique=st.sampled_from([None, "column", "pair"]),
     null=st.sampled_from([0.0, 0.1, 0.5]),
     modelled=st.lists(st.booleans(), min_size=3, max_size=3),
     n=st.integers(1, 800),
@@ -74,8 +75,12 @@ def test_a_polymorphic_key_holds_each_kind_to_its_table(
     }
     spec = TableSpec(
         "P",
-        {"kind": kind, "ref": ColSpec(pl.String, unique=unique, string_length=(7, 7))},
+        {
+            "kind": kind,
+            "ref": ColSpec(pl.String, unique=unique == "column", string_length=(7, 7)),
+        },
         foreign_keys=[PolymorphicKey("ref", on="kind", targets=targets)],
+        unique_together=[("kind", "ref")] if unique == "pair" else (),
     )
     tables = {k.upper(): generate(TABLES[k], n, seed=i) for i, k in enumerate(KINDS)}
     frame = generate(spec, n, seed=seed, references=tables)
@@ -85,7 +90,9 @@ def test_a_polymorphic_key_holds_each_kind_to_its_table(
         held = refs.is_in(tables[k.upper()]["key"].implode())
         assert held.all() if targets[k] else not held.any(), k
     if unique:
-        assert frame["ref"].is_unique().all()
+        assert frame.select("kind", "ref").is_unique().all()
+        if unique == "column":
+            assert frame["ref"].is_unique().all()
         # Exact shares: each within one row of its weight's.
         shares = [w / sum(weights) * (1 - null) for w in weights]
         got = [(frame["kind"] == k).sum() for k in KINDS]

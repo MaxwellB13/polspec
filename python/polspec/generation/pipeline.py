@@ -61,6 +61,7 @@ from polspec.pass_order import (
     hierarchy_polymorphic,
     ordered_passes,
     passes_of,
+    ranks_branches,
     rewritable_members,
 )
 from polspec.sizing import estimated_size
@@ -928,6 +929,7 @@ def _run_passes(
                     b,
                     seed,
                     spec_name=spec.name,
+                    distinct=ranks_branches(spec, key),
                     row_offset=row_offset,
                     frame_rows=frame_rows if frame_rows is not None else frame.height,
                 )
@@ -1153,7 +1155,7 @@ def batch_stream(
         tree_key = hierarchy_polymorphic(spec)
         for key in spec.polymorphic_keys:
             _check_disjoint(spec, key, resolved, parent_keys)
-            if key is tree_key or not spec.columns[key.column].unique:
+            if key is tree_key or not ranks_branches(spec, key):
                 continue
             plan = on_plan(spec.columns[key.on], n)
             for at, value in enumerate(plan.values.to_list()):

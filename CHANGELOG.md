@@ -9,6 +9,22 @@ page promises; before 1.0, a minor version could break any of them.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-01
+
+**A hierarchy over other tables.** A link table is usually an edge list
+over the rows of other tables, and 2.3 generates one. Foreign keys supply
+a `Hierarchy`'s references; a kind column follows its shape, so every
+node with children is, say, a folder; `levels=` sets how deep the rows
+sit; and `PolymorphicKey` points one column at one of several tables,
+named by another column of the row. See
+[Hierarchies](https://maxwellb13.github.io/polspec/how-to/hierarchies/#a-link-table-over-other-tables).
+
+No seed's output moves. A hierarchy takes the new layout only when it
+declares `levels`, `kind` or a key on a link column, and every 2.2 spec
+generates exactly what it did. The spec-file format stays at version 4,
+its new keys written only when used. One finding code is new,
+`hierarchy_kind`.
+
 ### Added
 
 - **Which children have children, fixed by position.** A `Hierarchy`
@@ -58,7 +74,8 @@ page promises; before 1.0, a minor version could break any of them.
   draws each branch's rows without replacement; a table too small for its
   branch's share is refused with the count needed, and tables whose keys
   overlap are refused with how many, since a row's key comes from its
-  branch's table alone. A `None` branch, or one whose table is not given,
+  branch's table alone. Declaring `(on, column)` in `__unique_together__`
+  instead does the same per branch, and lets the tables share keys. A `None` branch, or one whose table is not given,
   keeps the column's own draw. On a hierarchy's child column, keyed by the
   hierarchy's kind, the key supplies its references: each kind's
   childless nodes from its branch's table, and the roots and nodes with
@@ -3884,7 +3901,8 @@ First tagged release.
 - CLI: `polspec schema infer`, `polspec schema new`, `polspec test`.
 - Documentation site, comparison guide, and release automation.
 
-[Unreleased]: https://github.com/MaxwellB13/polspec/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/MaxwellB13/polspec/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/MaxwellB13/polspec/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/MaxwellB13/polspec/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/MaxwellB13/polspec/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/MaxwellB13/polspec/compare/v1.7.0...v2.0.0

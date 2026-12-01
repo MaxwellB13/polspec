@@ -483,8 +483,9 @@ KEYED_TREE = TableSpec(
 )
 
 # A polymorphic key (2.3): alone, drawn with replacement by the drawn kind,
-# and unique, its kind written in exact shares; then on a hierarchy's child
-# column, each kind's leaves from its branch's table.
+# and unique -- or unique with its kind -- its kind written in exact shares;
+# then on a hierarchy's child column, each kind's leaves from its branch's
+# table.
 POLY_DOCS = TableSpec(
     "D", {"id": ColSpec(pl.String, unique=True, pattern=r"^D[0-9]{6}$")}
 )
@@ -504,6 +505,12 @@ POLY_UNIQUE = TableSpec(
     "U",
     {"kind": _POLY_KINDS, "ref": ColSpec(pl.String, unique=True)},
     foreign_keys=[PolymorphicKey("ref", on="kind", targets=_POLY_TARGETS)],
+)
+POLY_PAIR = TableSpec(
+    "Q",
+    {"kind": _POLY_KINDS, "ref": ColSpec(pl.String)},
+    foreign_keys=[PolymorphicKey("ref", on="kind", targets=_POLY_TARGETS)],
+    unique_together=[("kind", "ref")],
 )
 POLY_TREE = TableSpec(
     "T",

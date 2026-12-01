@@ -327,6 +327,8 @@
  "polymorphic/batches": "5b8ddbd83001fa5a1c6cac4eca6ddaba0ba084787daac1ae00a449a85318fb73",
  "polymorphic/hierarchy": "7bfc6c98c377b98c65178c8a8e03e8c03e981fc8f5f73f1d63a3392c6e704196",
  "polymorphic/hierarchy/batches": "7bfc6c98c377b98c65178c8a8e03e8c03e981fc8f5f73f1d63a3392c6e704196",
+ "polymorphic/pair": "782560a7d45d49c5a2eb2932d9b487a61891bed52d933dd230b6278b1d079851",
+ "polymorphic/pair/batches": "782560a7d45d49c5a2eb2932d9b487a61891bed52d933dd230b6278b1d079851",
  "polymorphic/unique": "c577e3840db2aec5cb3897bfc34e7c01d7d68f8a8385bf810d17af745ef48eec",
  "polymorphic/unique/batches": "c577e3840db2aec5cb3897bfc34e7c01d7d68f8a8385bf810d17af745ef48eec",
  "stream/batches/1000": "8f62334d653595f6b3e2f9abee2cd3a52d46ddf346d870cbf111d8cae8a76f29",

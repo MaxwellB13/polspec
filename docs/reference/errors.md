@@ -88,7 +88,7 @@ through `report.rows(finding)`; structural ones describe the frame's shape.
 | `check` | row-level | a `__checks__` predicate is false |
 | `order` | row-level | a row belongs before the row above it, by the spec's `order_by`; `details` name the order |
 | `row_count` | structural | the frame holds a number of rows outside the spec's `rows`; `details` carry the count and both ends |
-| `foreign_key` | row-level | a key value has no matching parent row (also structural when the parent lacks the referenced columns) |
+| `foreign_key` | row-level | a key value has no matching parent row (also structural when the parent lacks the referenced columns); a `PolymorphicKey` reports one a branch, `details` naming its `on` and `value` (*since 2.3*) |
 | `hierarchy_multi_parent` | row-level | a reference appears as a child in more than one row, so it has no single ultimate parent; see [Hierarchies](../how-to/hierarchies.md) |
 | `hierarchy_cycle` | row-level | a row's chain of parents never reaches an ultimate parent |
 | `hierarchy_depth` | row-level | a chain is longer than the declared `max_depth`, without being a loop |

@@ -47,6 +47,7 @@ from cases import (
     POLY_DOCS,
     POLY_IMAGES,
     POLY_KEY,
+    POLY_PAIR,
     POLY_TREE,
     POLY_UNIQUE,
     STREAMED,
@@ -139,6 +140,7 @@ def _cases() -> dict[str, Callable[[], pl.DataFrame]]:
     for name, spec in (
         ("polymorphic", POLY_KEY),
         ("polymorphic/unique", POLY_UNIQUE),
+        ("polymorphic/pair", POLY_PAIR),
         ("polymorphic/hierarchy", POLY_TREE),
     ):
         cases[name] = lambda spec=spec: generate(spec, 400, seed=53, references=images)

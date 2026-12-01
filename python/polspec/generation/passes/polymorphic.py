@@ -3,8 +3,9 @@ column names (2.3).
 
 A key whose column is not unique draws each branch's rows with replacement,
 by the row's position and a seed of the branch's own, after the engine drew
-`on` -- so adding a branch moves no other. A unique key needs each row's
-rank among its branch's rows, which a window cannot count from an `on`
+`on` -- so adding a branch moves no other. A key drawing each branch's rows
+distinct -- a unique column, or `(on, column)` declared unique together --
+needs each row's rank among its branch's rows, which a window cannot count from an `on`
 drawn row by row; so it writes `on` itself, in exact shares of its weights
 over a keyed permutation of the frame's rows, and maps each branch's ranks
 through a permutation of its target's keys. Inside a hierarchy the
@@ -127,7 +128,8 @@ def branch_shortfall(
     return (
         f"{spec_name} needs {needed:,} distinct {target} keys for "
         f"{key.on}={value!r}, and {target} offers {have:,}: PolymorphicKey "
-        f"{key.name!r} keys {key.column!r}, which holds no key twice. "
+        f"{key.name!r} keys {key.column!r}, where no {key.on}={value!r} row "
+        "holds a key twice. "
         f"Generate more {target} rows, or fewer of these."
     )
 
@@ -140,6 +142,7 @@ def apply_polymorphic_key(
     seed: int,
     *,
     spec_name: str,
+    distinct: bool = False,
     row_offset: int = 0,
     frame_rows: int | None = None,
 ) -> pl.DataFrame:
@@ -149,7 +152,9 @@ def apply_polymorphic_key(
     `branch_keys` are each branch's target keys, by its value, for the
     branches whose target was given; a row of any other branch -- a `None`
     target, or one not given -- keeps its column as drawn, and a null key
-    stays null. A unique column writes `on` too (see the module).
+    stays null. With `distinct` -- a unique column, or `(on, column)` a
+    composite key -- each branch's rows take distinct keys, and the pass
+    writes `on` too (see the module).
     """
     m = df.height
     if m == 0:
@@ -162,7 +167,7 @@ def apply_polymorphic_key(
                 f"PolymorphicKey {key.name!r} cannot draw {on}={value!r}'s keys: "
                 f"{key.branches[value].references} has no non-null keys"
             )
-    if not columns[column].unique:
+    if not distinct:
         drawn = frames.column(column)
         for value, keys in branch_keys.items():
             plan = column_plan("__pick", "index", n_categories=keys.len())
