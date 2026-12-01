@@ -15,7 +15,9 @@ or an integer reference -- a row count and a seed, and every frame must
   children without children, and every child with children `internal`;
 - with a key on its parent column, or on both (2.3), take its parents --
   or all its references -- from the key's parent, and need no more of its
-  keys than it says.
+  keys than it says;
+- with a polymorphic key on its child column (2.3), take each kind's
+  leaves from that kind's table, and its parents from the internal kind's.
 
 *Since 2.2; 2.1's windowed layout was checked on fixed declarations only.*
 """
@@ -35,6 +37,7 @@ from polspec import (
     ForeignKey,
     GenerationError,
     Hierarchy,
+    PolymorphicKey,
     TableSpec,
     generate,
     generate_batches,
@@ -335,3 +338,73 @@ def _nodes(spec: TableSpec, rows: int) -> pl.DataFrame:
     """`rows` keys of the dtype `spec`'s references are."""
     dtype = spec.columns["ref"].dtype
     return generate(TableSpec("Node", {"key": _KEYS[dtype]}), rows, seed=rows)
+
+
+# A polymorphic key on the child column, by the kind: a table a kind, each
+# apart from the others and from what the column draws by itself.
+_TABLES = {
+    pl.String: {
+        "Dir": ColSpec(pl.String, unique=True, pattern=r"K[0-9]{6}"),
+        "File": ColSpec(pl.String, unique=True, pattern=r"M[0-9]{6}"),
+        "Link": ColSpec(pl.String, unique=True, pattern=r"N[0-9]{6}"),
+    },
+    pl.Int64: {
+        name: ColSpec(pl.Int64, unique=True, bounds=(low, low + 10**8))
+        for name, low in (("Dir", 10**9), ("File", 3 * 10**9), ("Link", 5 * 10**9))
+    },
+}
+
+
+@settings(SETTINGS, max_examples=_examples(80))
+@given(
+    data=st.data(),
+    seed=_SEEDS,
+    link=st.booleans(),
+    parent_key=st.booleans(),
+    batch_size=st.integers(1, 200),
+)
+def test_a_polymorphic_child_key_takes_each_kinds_leaves_from_its_table(
+    data, seed, link, parent_key, batch_size
+):
+    """Each kind's nodes are its table's keys -- a link's the column's own
+    when links are not modelled -- every parent a directory, the kinds in
+    their exact shares, and the frame streams as itself."""
+    drawn = data.draw(hierarchies(layout="windowed"))
+    hierarchy = dataclasses.replace(drawn.hierarchy, kind="sort", internal="dir")
+    dtype = drawn.columns["ref"].dtype
+    n = data.draw(_rows(drawn))
+    assume(
+        not (
+            hierarchy.roots is not None
+            and n < hierarchy.roots + hierarchy.max_depth - 1
+        )
+    )
+    tables = {
+        name: generate(TableSpec(name, {"key": column}), 2 * n + 80, seed=len(name))
+        for name, column in _TABLES[dtype].items()
+    }
+    targets = {
+        "dir": ("Dir", "key"),
+        "file": ("File", "key"),
+        "link": ("Link", "key") if link else None,
+    }
+    keys: list = [PolymorphicKey("ref", on="sort", targets=targets)]
+    if parent_key:
+        keys.append(ForeignKey("up", references="Dir", ref_columns="key"))
+    spec = TableSpec(
+        "Drawn", dict(drawn.columns), hierarchy=hierarchy, foreign_keys=keys
+    )
+    frame = generate(spec, n, seed=seed, references=tables)
+
+    assert frame["ref"].n_unique() == n
+    assert frame["up"].drop_nulls().is_in(tables["Dir"]["key"].implode()).all()
+    for kind, table in (("dir", "Dir"), ("file", "File"), ("link", "Link")):
+        refs = frame.filter(pl.col("sort") == kind)["ref"]
+        held = refs.is_in(tables[table]["key"].implode())
+        assert held.all() if kind != "link" or link else not held.any(), kind
+    _assert_kinds_in_exact_shares(spec, frame)
+    validate(spec, frame, references=tables)
+    streamed = generate_batches(
+        spec, n, batch_size=batch_size, seed=seed, references=tables
+    )
+    assert pl.concat(list(streamed)).equals(frame)

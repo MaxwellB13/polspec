@@ -26,7 +26,7 @@ from polspec._ffi import chunk_size
 from polspec.constants import DEFAULT_WIDE_INT_BOUND, LARGE_FRAME_BYTES
 from polspec.dtypes import map_parts, unholdable
 from polspec.errors import GenerationError, SpecError
-from polspec.foreign_key import ForeignKey
+from polspec.foreign_key import ForeignKey, PolymorphicKey, key_branches
 from polspec.frames import Method, References, to_eager
 from polspec.generation.engine import generate_cartesian, generate_random, readable_at
 from polspec.generation.keeping import (
@@ -47,11 +47,18 @@ from polspec.generation.passes.hierarchy import (
     apply_hierarchy,
     apply_windowed_hierarchy,
 )
+from polspec.generation.passes.polymorphic import (
+    apply_polymorphic_key,
+    branch_shortfall,
+    check_disjoint,
+    on_plan,
+)
 from polspec.generation.passes.rules import apply_column_rules
 from polspec.generation.passes.unique_together import apply_unique_together
 from polspec.generation.seeds import pass_seed
 from polspec.pass_order import (
     hierarchy_keys,
+    hierarchy_polymorphic,
     ordered_passes,
     passes_of,
     rewritable_members,
@@ -216,7 +223,7 @@ def _warn_unused_references(spec: TableSpec, parents: dict[str, Any]) -> None:
     """
     if not parents:
         return
-    targets = {fk.references for fk in spec.foreign_keys if fk.references != "self"}
+    targets = {fk.references for fk in key_branches(spec) if fk.references != "self"}
     unfilled = sorted(targets - parents.keys())
     unused = sorted(parents.keys() - targets)
     if not unfilled or not unused:
@@ -730,6 +737,72 @@ def _supplied(
     return out
 
 
+def _read_parent_keys(
+    spec: TableSpec, parents: Mapping[str, pl.DataFrame]
+) -> dict[str, pl.DataFrame]:
+    """Every key's parent keys -- each foreign key's and each polymorphic
+    branch's whose table was given -- by the key's name, a table's column
+    two keys name read once: reading them hashes every parent row."""
+    read: dict[tuple, pl.DataFrame] = {}
+    out: dict[str, pl.DataFrame] = {}
+    for fk in key_branches(spec):
+        parent = parents.get(fk.references)
+        if fk.references == "self" or parent is None:
+            continue
+        at = (fk.references, fk.ref_columns)
+        if at not in read:
+            read[at] = parent_keys_of(fk, parent)
+        out[fk.name] = read[at]
+    return out
+
+
+def _branch_supplied(
+    key: PolymorphicKey,
+    parents: Mapping[str, pl.DataFrame],
+    parent_keys: Mapping[str, pl.DataFrame] | None,
+) -> dict[Any, Supplied]:
+    """Each branch of `key` whose table was given, by its value, as the keys
+    that table offers -- read once already by `batch_stream`, or read here."""
+    out: dict[Any, Supplied] = {}
+    for value, fk in key.branches.items():
+        values = None if parent_keys is None else parent_keys.get(fk.name)
+        if values is None:
+            parent = parents.get(fk.references)
+            values = None if parent is None else parent_keys_of(fk, parent)
+        if values is not None:
+            out[value] = Supplied(
+                fk.name,
+                values.to_series(),
+                label=f"PolymorphicKey {key.name!r} ({key.on}={value!r})",
+            )
+    return out
+
+
+def _check_disjoint(
+    spec: TableSpec,
+    key: PolymorphicKey,
+    parents: Mapping[str, pl.DataFrame],
+    parent_keys: Mapping[str, pl.DataFrame] | None,
+) -> None:
+    """Refuses a key whose column must hold distinct values -- unique, or a
+    hierarchy's child -- drawn from tables that share a key (Decide 6). A
+    table two branches, or a branch and the parent key, name is one source."""
+    tree = key is hierarchy_polymorphic(spec)
+    if not tree and not spec.columns[key.column].unique:
+        return
+    sources: dict[str, pl.Series] = {}
+    for value, supplied in _branch_supplied(key, parents, parent_keys).items():
+        fk = key.branches[value]
+        sources.setdefault(f"{fk.references}.{fk.ref_columns[0]}", supplied.values)
+    parent_fk = hierarchy_keys(spec)[0] if tree else None
+    if parent_fk is not None:
+        (got,) = _supplied((parent_fk,), parents, parent_keys)
+        if got is not None:
+            name = f"{parent_fk.references}.{parent_fk.ref_columns[0]}"
+            sources.setdefault(name, got.values)
+    check_disjoint(key, sources, spec.columns[key.column].dtype)
+
+
 def _run_passes(
     spec: TableSpec,
     columns: dict[str, ColSpec],
@@ -761,6 +834,11 @@ def _run_passes(
     frame's draw.
     """
     runners: dict[str, Callable[[pl.DataFrame], pl.DataFrame]] = {}
+    # `batch_stream` reads the parents' keys once a call and checks them;
+    # a single frame reads them here, once for all its keys.
+    streamed = parent_keys is not None
+    if not streamed and spec.polymorphic_keys:
+        parent_keys = _read_parent_keys(spec, resolve_references(references, to_eager))
 
     # Rules and a foreign key into another table are windows: seeded by the
     # whole frame and drawn at the window's rows, so a batch holds what the
@@ -796,9 +874,20 @@ def _run_passes(
         # window holds the forest's rows the whole frame holds there.
         seed = pass_seed(frame_key, "hierarchy")
         parent_fk, child_fk = hierarchy_keys(spec)
-        supplied = _supplied(
-            (parent_fk, child_fk), resolve_references(references, to_eager), parent_keys
-        )
+        tree_key = hierarchy_polymorphic(spec)
+        given = resolve_references(references, to_eager)
+        supplied = _supplied((parent_fk, child_fk), given, parent_keys)
+        # A polymorphic key on the child column (2.3): each kind's leaves
+        # from its branch's table, and the parent side from the parent key
+        # -- or, without one, from the internal kind's branch.
+        branches: dict[Any, Supplied] = {}
+        if tree_key is not None:
+            branches = _branch_supplied(tree_key, given, parent_keys)
+            internal = branches.pop(hierarchy.internal, None)
+            if supplied[0] is None:
+                supplied[0] = internal
+            if not streamed:
+                _check_disjoint(spec, tree_key, given, parent_keys)
         runners["hierarchy"] = lambda frame, seed=seed: apply_windowed_hierarchy(
             frame,
             columns,
@@ -808,14 +897,41 @@ def _run_passes(
             row_offset=row_offset,
             cycles=cycles,
             self_references=self_references,
-            keyed=parent_fk is not None or child_fk is not None,
+            keyed=parent_fk is not None or child_fk is not None or tree_key is not None,
             parent_keys=supplied[0],
             child_keys=supplied[1],
+            branch_keys=branches,
         )
 
-    if spec.foreign_keys:
+    if spec.foreign_keys or spec.polymorphic_keys:
         parents = resolve_references(references, to_eager)
         _warn_unused_references(spec, parents)
+        tree_key = hierarchy_polymorphic(spec)
+        for key in spec.polymorphic_keys:
+            if key is tree_key:
+                continue  # the hierarchy's pass writes its column
+            if not streamed:
+                _check_disjoint(spec, key, parents, parent_keys)
+            branch_keys = {
+                value: supplied.values
+                for value, supplied in _branch_supplied(
+                    key, parents, parent_keys
+                ).items()
+            }
+            # Keyed by the whole frame: a window draws what the frame does.
+            seed = pass_seed(frame_key, f"poly:{key.name}")
+            runners[f"poly:{key.name}"] = (
+                lambda frame, key=key, b=branch_keys, seed=seed: apply_polymorphic_key(
+                    frame,
+                    columns,
+                    key,
+                    b,
+                    seed,
+                    spec_name=spec.name,
+                    row_offset=row_offset,
+                    frame_rows=frame_rows if frame_rows is not None else frame.height,
+                )
+            )
         for fk in spec.foreign_keys:
             seed = pass_seed(frame_seed, f"fk:{fk.name}")
             if fk.references == "self" and windowed_self_key(
@@ -1004,12 +1120,14 @@ def batch_stream(
     # which is the whole parent re-read however many batches there are.
     resolved = resolve_references(references, to_eager)
     parent_keys: dict[str, pl.DataFrame] = {}
-    if spec.foreign_keys:
+    if spec.foreign_keys or spec.polymorphic_keys:
         # Once per call, not once per batch: the parents are the same every
         # time round, so the batches below are handed only the keys a foreign
         # key actually points at and find nothing left to report.
         _warn_unused_references(spec, resolved)
-        targets = {fk.references for fk in spec.foreign_keys if fk.references != "self"}
+        targets = {
+            fk.references for fk in key_branches(spec) if fk.references != "self"
+        }
         resolved = {k: v for k, v in resolved.items() if k in targets}
         # Each key's parent keys are read once, here, rather than once per
         # batch: they are the same every time round, and reading them hashes
@@ -1020,14 +1138,30 @@ def batch_stream(
         # A key supplying a hierarchy's references is the hierarchy's to
         # measure: it needs a key a node, not a key a row.
         supplied = {fk.name for fk in hierarchy_keys(spec) if fk is not None}
+        parent_keys = _read_parent_keys(spec, resolved)
         for fk in spec.foreign_keys:
-            parent = resolved.get(fk.references)
-            if parent is not None:
-                parent_keys[fk.name] = parent_keys_of(fk, parent)
+            if fk.name in parent_keys:
                 if fk.name in supplied:
                     continue
                 shortfall = unique_parent_shortfall(
                     fk, spec.columns, parent_keys[fk.name].height, n
+                )
+                if shortfall is not None:
+                    raise GenerationError(shortfall)
+        # A polymorphic key's branches too, by their key's name; a unique
+        # key's shortfall and overlap refused before the first batch.
+        tree_key = hierarchy_polymorphic(spec)
+        for key in spec.polymorphic_keys:
+            _check_disjoint(spec, key, resolved, parent_keys)
+            if key is tree_key or not spec.columns[key.column].unique:
+                continue
+            plan = on_plan(spec.columns[key.on], n)
+            for at, value in enumerate(plan.values.to_list()):
+                fk = key.targets.get(value) if value is not None else None
+                if fk is None or fk.name not in parent_keys:
+                    continue
+                shortfall = branch_shortfall(
+                    spec.name, key, value, plan.counts[at], parent_keys[fk.name].height
                 )
                 if shortfall is not None:
                     raise GenerationError(shortfall)

@@ -737,11 +737,14 @@ class TableSpec:
         """Each `PolymorphicKey`: its columns are the spec's, `on` holds a
         finite set of values each with an entry and none without one, each
         branch is a key `_validate_key` accepts, and nothing else writes
-        the key's column."""
+        the key's column -- but the hierarchy, whose child column a key
+        keyed by its kind supplies (`_tree_key_problem`). A unique key
+        writes `on` too, in exact shares, so nothing else may write that."""
         taken = {fk.name for fk in self.foreign_keys}
         written = {c for fk in self.foreign_keys for c in fk.columns}
-        if self.hierarchy is not None:
-            written |= set(self.hierarchy.columns)
+        h = self.hierarchy
+        if h is not None:
+            written |= set(h.columns)
         for key in self.polymorphic_keys:
             label = f"PolymorphicKey {key.name!r} on {self.name}"
             if key.name in taken:
@@ -774,8 +777,11 @@ class TableSpec:
                     f"takes: its values are {declared}."
                 )
             column = self.columns[key.column]
+            in_tree = h is not None and key.column == h.child
             problem = None
-            if key.column in written:
+            if in_tree:
+                problem = self._tree_key_problem(key, h)
+            elif key.column in written:
                 problem = "a foreign key or the hierarchy writes it"
             elif column.rules:
                 problem = "it carries rules"
@@ -786,8 +792,65 @@ class TableSpec:
                     f"{label} keys {key.column!r}, but {problem}. Drop one of the two."
                 )
             written.add(key.column)
+            if column.unique and not in_tree:
+                on = self.columns[key.on]
+                problem = None
+                if key.on in written:
+                    problem = "a key or the hierarchy writes it"
+                elif on.rules:
+                    problem = "it carries rules"
+                elif on.derive is not None:
+                    problem = "it is derived"
+                elif on.unique:
+                    problem = "it is unique, and each value names many rows"
+                if problem is not None:
+                    raise SpecError(
+                        f"{label} keys the unique column {key.column!r}, so it "
+                        f"writes {key.on!r} itself, in exact shares of its "
+                        f"weights -- but {problem}. Drop one of the two, or "
+                        f"the key's unique=True."
+                    )
+                written.add(key.on)
             for fk in key.branches.values():
                 self._validate_key(fk)
+
+    def _tree_key_problem(self, key: PolymorphicKey, h: Hierarchy) -> str | None:
+        """Why `key`, on the hierarchy's child column, cannot supply its
+        references, or None (2.3): its branch is the hierarchy's kind, the
+        layout is positional, no foreign key keys the child too, and the
+        internal kind's branch, if any, is the parent key's table."""
+        if h.kind is None or key.on != h.kind:
+            return (
+                f"{key.column!r} is the hierarchy's child column, which the "
+                "hierarchy writes, and a key there must take its branch from "
+                "the hierarchy's kind"
+                + ("" if h.kind is None else f", {h.kind!r}")
+                + f", not {key.on!r}"
+            )
+        if h.layout == "whole":
+            return (
+                "the hierarchy has layout='whole', 2.0's builder, which draws "
+                "its references from the column alone"
+            )
+        for fk in self.foreign_keys:
+            if key.column in fk.columns:
+                return f"ForeignKey {fk.name!r} keys it already"
+        internal = key.targets.get(h.internal)
+        for fk in self.foreign_keys:
+            if (
+                fk.columns == (h.parent,)
+                and internal is not None
+                and (fk.references, fk.ref_columns)
+                != (internal.references, internal.ref_columns)
+            ):
+                return (
+                    f"its {h.internal!r} branch is {internal.references}."
+                    f"{internal.ref_columns[0]}, and ForeignKey {fk.name!r} keys "
+                    f"the parent column to {fk.references}.{fk.ref_columns[0]}; "
+                    "a node with children is in both columns, so point them "
+                    "at the same column"
+                )
+        return None
 
     def _validate_hierarchy(self) -> None:
         """Rejects a hierarchy that cannot be built over these columns.

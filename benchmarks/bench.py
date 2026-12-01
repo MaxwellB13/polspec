@@ -71,6 +71,7 @@ from polspec import (
     ForeignKey,
     FrameSpec,
     Hierarchy,
+    PolymorphicKey,
     col,
 )
 
@@ -290,6 +291,65 @@ def _folder_keys(n: int) -> pl.DataFrame:
 
 def _hierarchy_keyed(n: int) -> None:
     LinkedKeyed.generate(n, seed=SEED, references={FolderKey: _folder_keys(500_000)})
+
+
+class FileKey(FrameSpec):
+    file = ColSpec(pl.Int64, bounds=(3 * 10**9, 4 * 10**9), unique=True)
+
+
+class LinkKey(FrameSpec):
+    link = ColSpec(pl.Int64, bounds=(5 * 10**9, 6 * 10**9), unique=True)
+
+
+_ITEM_TARGETS = {
+    "file": (FileKey, "file"),
+    "link": (LinkKey, "link"),
+    "folder": (FolderKey, "folder"),
+}
+
+
+class Item(FrameSpec):
+    """A key into the table its kind names (2.3), drawn with replacement."""
+
+    kind = ColSpec(
+        pl.Enum(["file", "link", "folder"]),
+        choices={"file": 0.8, "link": 0.15, "folder": 0.05},
+    )
+    item = ColSpec(pl.Int64)
+    __foreign_keys__ = [PolymorphicKey("item", on="kind", targets=_ITEM_TARGETS)]
+
+
+class ItemUnique(Item):
+    """`Item` holding each key once: the kind written in exact shares, each
+    kind's rows a permutation of its table's keys."""
+
+    item = ColSpec(pl.Int64, unique=True)
+
+
+class LinkedPolymorphic(LinkedKind):
+    """`LinkedKind` over three tables (2.3): its folders from `FolderKey`,
+    its files and links from theirs."""
+
+    __foreign_keys__ = [
+        ForeignKey("parent", references=FolderKey, ref_columns="folder"),
+        PolymorphicKey("node", on="kind", targets=_ITEM_TARGETS),
+    ]
+
+
+@functools.cache
+def _item_tables() -> dict:
+    return {
+        FolderKey: _folder_keys(1_000_000),
+        FileKey: FileKey.generate(1_000_000, seed=SEED),
+        LinkKey: LinkKey.generate(1_000_000, seed=SEED),
+    }
+
+
+def _referencing(spec: type[FrameSpec]) -> Callable[[int], None]:
+    def run(n: int) -> None:
+        spec.generate(n, seed=SEED, references=_item_tables())
+
+    return run
 
 
 class LinkedWhole(Linked):
@@ -729,6 +789,14 @@ CASES: tuple[Case, ...] = (
     Case("hierarchy_int", "regression", (100_000, 1_000_000), _polspec(LinkedInt)),
     Case("hierarchy_kind", "regression", (100_000, 1_000_000), _polspec(LinkedKind)),
     Case("hierarchy_keyed", "regression", (100_000, 1_000_000), _hierarchy_keyed),
+    Case(
+        "hierarchy_polymorphic",
+        "regression",
+        (100_000, 1_000_000),
+        _referencing(LinkedPolymorphic),
+    ),
+    Case("polymorphic", "regression", (1_000_000,), _referencing(Item)),
+    Case("polymorphic_unique", "regression", (1_000_000,), _referencing(ItemUnique)),
     Case(
         "hierarchy_batches_10k",
         "regression",

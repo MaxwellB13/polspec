@@ -119,6 +119,12 @@ def why_unkeepable(
             "a foreign key into its own rows would point at rows that taking "
             "out the failures removes"
         )
+    if any(spec.columns[key.column].unique for key in spec.polymorphic_keys):
+        return (
+            "a unique PolymorphicKey shares its `on` column out exactly over "
+            "n rows, and keeping checks reads rows past them, which have no "
+            "share"
+        )
     if spec.order == "drawn":
         return (
             "its order is drawn over exactly n rows, and keeping checks reads "

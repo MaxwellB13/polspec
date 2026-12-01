@@ -222,12 +222,21 @@ def test_a_column_another_key_or_the_hierarchy_writes_is_refused():
                 key,
             ],
         )
-    with pytest.raises(SpecError, match="a foreign key or the hierarchy writes it"):
+    with pytest.raises(
+        SpecError, match="must take its branch from the hierarchy's kind"
+    ):
         TableSpec(
             "T",
             columns,
             foreign_keys=[key],
             hierarchy=Hierarchy(child="item", parent="up"),
+        )
+    with pytest.raises(SpecError, match="a foreign key or the hierarchy writes it"):
+        TableSpec(
+            "T",
+            columns,
+            foreign_keys=[key],
+            hierarchy=Hierarchy(child="up", parent="item"),
         )
 
 

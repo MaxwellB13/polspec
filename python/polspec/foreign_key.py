@@ -207,6 +207,13 @@ class PolymorphicKey:
     with a `foreign_key` finding of its own; a row whose `column` or `on`
     is null is exempt.
 
+    Generation draws each row's key from the table its `on` value names,
+    when `references=` gives it; a `None` branch, or a table not given,
+    keeps the column's own draw. A unique `column` writes `on` too, in
+    exact shares of its weights, and needs the tables' keys disjoint. On
+    a hierarchy's child column, keyed by the hierarchy's `kind`, it
+    supplies the hierarchy's references.
+
     Examples
     --------
     >>> class Document(FrameSpec):
