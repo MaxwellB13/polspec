@@ -24,7 +24,7 @@ from polspec.errors import SpecError
 from polspec.expr import root_names
 
 if TYPE_CHECKING:
-    from polspec.foreign_key import ForeignKey
+    from polspec.foreign_key import ForeignKey, PolymorphicKey
     from polspec.tablespec import TableSpec
 
 # Claims about a column's values that a pass can leave untrue of the columns
@@ -122,6 +122,22 @@ def passes_of(spec: TableSpec) -> list[Pass]:
                 overrides=frozenset({WEIGHTS, DISTRIBUTION, VALUES}),
             )
         )
+    tree_key = hierarchy_polymorphic(spec)
+    for key in spec.polymorphic_keys:
+        if key is tree_key:
+            continue  # the hierarchy's pass writes its column, by its kind
+        # A unique key writes its `on` too, in exact shares, to rank each
+        # branch's rows; any other reads the `on` drawn.
+        unique = spec.columns[key.column].unique
+        passes.append(
+            Pass(
+                key=f"poly:{key.name}",
+                label=f"the polymorphic key {key.name!r}",
+                writes=frozenset({key.column, key.on} if unique else {key.column}),
+                reads=frozenset() if unique else frozenset({key.on}),
+                overrides=frozenset({WEIGHTS, DISTRIBUTION, VALUES}),
+            )
+        )
     if spec.hierarchy is not None:
         # It writes both columns from one pool of references and reads
         # nothing: whatever the engine put there independently cannot be a
@@ -166,6 +182,19 @@ def hierarchy_keys(spec: TableSpec) -> tuple[ForeignKey | None, ForeignKey | Non
     return by_column.get(hierarchy.parent), by_column.get(hierarchy.child)
 
 
+def hierarchy_polymorphic(spec: TableSpec) -> PolymorphicKey | None:
+    """The `PolymorphicKey` on `spec`'s hierarchy's child column, keyed by
+    its kind, which supplies the hierarchy's references (2.3): the leaves by
+    their kind's branch, and the parent side from the internal branch."""
+    hierarchy = spec.hierarchy
+    if hierarchy is None:
+        return None
+    for key in spec.polymorphic_keys:
+        if key.column == hierarchy.child:
+            return key
+    return None
+
+
 def rewritable_members(spec: TableSpec, members: Sequence[str]) -> frozenset[str]:
     """The columns of a composite key a repair may resample.
 
@@ -174,6 +203,10 @@ def rewritable_members(spec: TableSpec, members: Sequence[str]) -> frozenset[str
     repair has to work with, and an empty set means it has nothing.
     """
     keyed = {column for fk in spec.foreign_keys for column in fk.columns}
+    for key in spec.polymorphic_keys:
+        keyed.add(key.column)
+        if spec.columns[key.column].unique:
+            keyed.add(key.on)
     return frozenset(m for m in members if m not in keyed)
 
 

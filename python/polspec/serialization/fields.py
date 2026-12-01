@@ -27,7 +27,12 @@ from polspec.checks import Check
 from polspec.constants import DEFAULT_EXTRA_SHARE, DEFAULT_NULL_PROBABILITY
 from polspec.errors import SerializationError, SpecError
 from polspec.expr import from_data as pred_from_data
-from polspec.foreign_key import ForeignKey, default_fk_name
+from polspec.foreign_key import (
+    ForeignKey,
+    PolymorphicKey,
+    default_fk_name,
+    default_polymorphic_name,
+)
 from polspec.hierarchy import Hierarchy
 from polspec.rules import ColRule
 from polspec.scalars import from_plain, is_tagged, to_plain
@@ -583,6 +588,116 @@ def fk_to_source(fk: ForeignKey) -> str:
 
 
 # ---------------------------------------------------------------------------
+# PolymorphicKey: an entry of `foreign_keys:` with `kind: polymorphic` (2.3)
+# ---------------------------------------------------------------------------
+
+_POLYMORPHIC_KEYS = ("kind", "column", "on", "targets", "name")
+_BRANCH_KEYS = ("references", "ref_column")
+
+
+def polymorphic_to_data(key: PolymorphicKey) -> dict[str, Any]:
+    targets: dict[Any, Any] = {}
+    for value, fk in key.targets.items():
+        if not isinstance(value, (str, int)):  # a bool is an int
+            raise SerializationError(
+                f"PolymorphicKey {key.name!r} branches on {value!r}; a file "
+                "holds a branch's value as text, an integer or a boolean."
+            )
+        targets[value] = (
+            None
+            if fk is None
+            else {"references": fk.references, "ref_column": fk.ref_columns[0]}
+        )
+    out: dict[str, Any] = {
+        "kind": "polymorphic",
+        "column": key.column,
+        "on": key.on,
+        "targets": targets,
+    }
+    if key.name != default_polymorphic_name(key.column, key.on):
+        out["name"] = key.name
+    return out
+
+
+def polymorphic_from_data(
+    value: Mapping[str, Any], ctx: Ctx, path: str
+) -> PolymorphicKey:
+    if True in value and "on" not in value:
+        # YAML 1.1 reads a bare `on:` key as the boolean true, which is what
+        # a hand-written file holds; polspec writes it quoted.
+        value = {("on" if k is True else k): v for k, v in value.items()}
+    check_unknown_keys(value, _POLYMORPHIC_KEYS, ctx, path)
+    for needed in ("column", "on", "targets"):
+        if needed not in value:
+            raise SerializationError(
+                f"{path}: a polymorphic key needs a {needed!r} key, got {value!r}"
+            )
+    given = value["targets"]
+    if not isinstance(given, Mapping):
+        raise SerializationError(
+            f"{path}.targets must map each value to a target or null, got {given!r}"
+        )
+    targets: dict[Any, Any] = {}
+    for branch, target in given.items():
+        where = f"{path}.targets.{branch}"
+        if target is None:
+            targets[branch] = None
+            continue
+        if not isinstance(target, Mapping) or "references" not in target:
+            raise SerializationError(
+                f"{where} must be null or name its 'references', got {target!r}"
+            )
+        check_unknown_keys(target, _BRANCH_KEYS, ctx, where)
+        targets[branch] = (
+            target["references"],
+            target.get("ref_column", value["column"]),
+        )
+    try:
+        return PolymorphicKey(
+            value["column"], on=value["on"], targets=targets, name=value.get("name")
+        )
+    except SpecError as exc:
+        raise SpecError(f"{path}: {exc}") from exc
+
+
+def polymorphic_to_source(key: PolymorphicKey) -> str:
+    targets = ", ".join(
+        f"{value!r}: "
+        + ("None" if fk is None else repr((fk.references, fk.ref_columns[0])))
+        for value, fk in key.targets.items()
+    )
+    name = (
+        ""
+        if key.name == default_polymorphic_name(key.column, key.on)
+        else f", name={key.name!r}"
+    )
+    return f"PolymorphicKey({key.column!r}, on={key.on!r}, targets={{{targets}}}{name})"
+
+
+def key_to_data(key: ForeignKey | PolymorphicKey) -> dict[str, Any]:
+    if isinstance(key, PolymorphicKey):
+        return polymorphic_to_data(key)
+    return encode(key, FK_FIELDS)
+
+
+def key_from_data(value: Any, ctx: Ctx, path: str) -> ForeignKey | PolymorphicKey:
+    if isinstance(value, Mapping) and value.get("kind") == "polymorphic":
+        return polymorphic_from_data(value, ctx, path)
+    if isinstance(value, Mapping) and "kind" in value:
+        raise SerializationError(
+            f"{path}.kind is {value['kind']!r}; the one kind of key a file "
+            "names is 'polymorphic'"
+        )
+    return fk_from_data(value, ctx, path)
+
+
+def key_to_source(key: ForeignKey | PolymorphicKey) -> str:
+    if isinstance(key, PolymorphicKey):
+        return polymorphic_to_source(key)
+    return fk_to_source(key)
+
+
+# ---------------------------------------------------------------------------
 # Hierarchy
 # ---------------------------------------------------------------------------
 
@@ -645,12 +760,16 @@ TABLESPEC_FIELDS: tuple[Field, ...] = (
         omit_if=_if_falsy,
         to_data=lambda groups: [list(g) for g in groups],
     ),
+    # The foreign keys, then any polymorphic key (2.3) as an entry of
+    # `kind: polymorphic` -- an added optional form on version 4, which an
+    # older reader refuses by its unknown keys.
     Field(
         "foreign_keys",
+        attr="declared_keys",
         omit_if=_if_falsy,
-        to_data=lambda fks: [encode(fk, FK_FIELDS) for fk in fks],
+        to_data=lambda keys: [key_to_data(k) for k in keys],
         from_data=lambda v, ctx, path: [
-            fk_from_data(fk, ctx, f"{path}[{i}]") for i, fk in enumerate(v)
+            key_from_data(k, ctx, f"{path}[{i}]") for i, k in enumerate(v)
         ],
     ),
     Field(

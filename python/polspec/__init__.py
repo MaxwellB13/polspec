@@ -20,7 +20,7 @@ from polspec.errors import (
     ValidationError,
 )
 from polspec.expr import Pred, col, lit
-from polspec.foreign_key import ForeignKey
+from polspec.foreign_key import ForeignKey, PolymorphicKey
 from polspec.framespec import FrameSpec
 from polspec.hierarchy import Hierarchy
 from polspec.rules import ColRule
@@ -179,6 +179,7 @@ __all__ = [
     "Hierarchy",
     "MultiValidationError",
     "PolspecError",
+    "PolymorphicKey",
     "Pred",
     "ProfileOptions",
     "Registry",

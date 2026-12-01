@@ -457,7 +457,7 @@ def test_equality_reads_every_field():
     makes a different spec."""
     import dataclasses
 
-    from polspec import Hierarchy
+    from polspec import Hierarchy, PolymorphicKey
 
     base = TableSpec(
         "T",
@@ -474,6 +474,11 @@ def test_equality_reads_every_field():
             ForeignKey("parent", references="self", ref_columns="child")
         ),
         "hierarchy": base.with_hierarchy(Hierarchy(child="child", parent="parent")),
+        "polymorphic_keys": base.with_columns(
+            kind=ColSpec(pl.Boolean)
+        ).with_foreign_keys(
+            PolymorphicKey("parent", on="kind", targets={True: "Other", False: None})
+        ),
         "order_by": base.with_order_by("child"),
         "descending": base.with_order_by("child", "parent", descending=[False, True]),
         "order": base.with_order_by("child", order="drawn"),

@@ -17,8 +17,8 @@ import dataclasses
 import functools
 import math
 import random
-from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
 
@@ -429,10 +429,16 @@ def _windowed_pool_spec(spec: ColSpec) -> ColSpec:
 class Supplied:
     """A foreign key supplying a hierarchy's references: its name, for an
     error, and the distinct keys its parent offers, in the order they
-    first occur (`parent_keys_of`)."""
+    first occur (`parent_keys_of`). `label` names it in an error when it
+    is not a foreign key of its own -- a polymorphic key's branch (2.3)."""
 
     name: str
     values: pl.Series
+    label: str | None = None
+
+    @property
+    def called(self) -> str:
+        return self.label if self.label is not None else f"ForeignKey {self.name!r}"
 
 
 class _Layout:
@@ -542,7 +548,7 @@ def _keyed(
     have = supplied.values.len()
     if have < needed:
         raise GenerationError(
-            f"ForeignKey {supplied.name!r} supplies the hierarchy's {what} "
+            f"{supplied.called} supplies the hierarchy's {what} "
             f"{needed:,} distinct keys in all, and its parent offers {have:,}. "
             "Generate more parent rows, or fewer of these."
         )
@@ -654,6 +660,65 @@ def _references(
     return whole.gather(indices)
 
 
+def _leaf_references(
+    child: str,
+    pool: ColSpec,
+    pool_seed: int,
+    on_leaf: pl.Series,
+    base: int,
+    size: int,
+    plan: _KindPlan | None,
+    branch_keys: Mapping[Any, Supplied],
+    keys_seed: int,
+    dtype: pl.DataType,
+) -> pl.Series:
+    """The leaves' references at `on_leaf`, their ranks among the leaves:
+    the child column's declaration at `base` past them -- or, with a
+    polymorphic key on the child column (2.3), a kind's leaves from its
+    branch's target, by their rank among that kind's, through a keyed
+    permutation of its keys. A kind whose branch supplies nothing falls
+    back to the declaration."""
+    if not branch_keys or plan is None:
+        return _references(child, pool, pool_seed, on_leaf + base, size).cast(dtype)
+    # `forest_sides` ranks a leaf by its kind's draw, the internal kind's
+    # run passed over: the other kinds' runs, end to end.
+    kinds = plan.domain.to_list()
+    others = [i for i in range(len(kinds)) if i != plan.internal]
+    counts = [plan.counts[i] for i in others]
+    ends, running = [], 0
+    for count in counts:
+        running += count
+        ends.append(running)
+    ends_s = pl.Series(ends, dtype=pl.UInt64)
+    bucket = ends_s.search_sorted(on_leaf, side="right")
+    ranks = on_leaf - (ends_s - pl.Series(counts, dtype=pl.UInt64)).gather(bucket)
+    out = pl.repeat(None, on_leaf.len(), dtype=dtype, eager=True)
+    keyed = [at for at, i in enumerate(others) if kinds[i] in branch_keys]
+    loose = ~bucket.is_in(pl.Series(keyed, dtype=bucket.dtype))
+    if loose.any():
+        drawn = _references(child, pool, pool_seed, on_leaf.filter(loose) + base, size)
+        out = out.scatter(loose.arg_true(), drawn.cast(dtype))
+    for at in keyed:
+        value = kinds[others[at]]
+        supplied = branch_keys[value]
+        have = supplied.values.len()
+        if have < counts[at]:
+            raise GenerationError(
+                f"{supplied.called} supplies the hierarchy's {counts[at]:,} "
+                f"nodes of kind {value!r} without children, distinct keys in "
+                f"all, and its table offers {have:,}. Generate more of its "
+                "rows, or fewer of these."
+            )
+        hit = bucket == at
+        if not hit.any():
+            continue
+        seed = pass_seed(keys_seed, f"branch:{value!r}")
+        picks = permuted_at(have, seed, ranks.filter(hit))
+        values = frames.plain(supplied.values.gather(picks)).cast(dtype)
+        out = out.scatter(hit.arg_true(), values)
+    return out
+
+
 def apply_windowed_hierarchy(
     df: pl.DataFrame,
     columns: dict[str, ColSpec],
@@ -667,6 +732,7 @@ def apply_windowed_hierarchy(
     keyed: bool = False,
     parent_keys: Supplied | None = None,
     child_keys: Supplied | None = None,
+    branch_keys: Mapping[Any, Supplied] | None = None,
 ) -> pl.DataFrame:
     """Rewrites the child and parent columns of rows `[row_offset, row_offset
     + df.height)` as the forest of the declared depth that a frame of
@@ -677,8 +743,13 @@ def apply_windowed_hierarchy(
     are those keys' parents, when given (2.3). A child key's parent
     supplies every reference -- a parent key, if any, points at the same
     column. A parent key's alone supplies the roots and the nodes with
-    children (and the leaves of the internal kind), and the other leaves
+    column, and the other leaves
     are drawn from the child column's declaration.
+
+    `branch_keys` are a polymorphic key's on the child column, by kind
+    (2.3): each kind's leaves come from its branch's target, and the parent
+    side from `parent_keys` -- the parent key's, or the internal kind's
+    branch's -- or, with neither, the declaration.
 
     Each row's place in the forest -- its slot, its parent, both references
     -- is drawn from its position and `seed` alone, so any window is the
@@ -701,6 +772,14 @@ def apply_windowed_hierarchy(
         if hierarchy.kind is None
         else _kind_plan(layout, hierarchy, columns[hierarchy.kind])
     )
+    branch_keys = branch_keys or {}
+    if branch_keys and (cycles or self_references):
+        raise GenerationError(
+            "cycles= and self_references= point a parent at a node without "
+            f"children, and a polymorphic key on {child!r} draws such a node "
+            "from the table its kind names, not the parent's. Generate "
+            "without the damage."
+        )
     if child_keys is None and parent_keys is not None and (cycles or self_references):
         raise GenerationError(
             "cycles= and self_references= point a parent at a node without "
@@ -754,7 +833,7 @@ def apply_windowed_hierarchy(
             f"references -- {layout.roots:,} roots and a node a row --",
         )
         refs = frames.plain(refs).cast(df.schema[child])
-    elif parent_keys is not None:
+    elif parent_keys is not None or branch_keys:
         on_parent, on_leaf, order = forest_sides(
             pass_seed(seed, "kind"),
             indices,
@@ -765,16 +844,34 @@ def apply_windowed_hierarchy(
             0 if plan is None else plan.internal,
         )
         empty = "" if plan is None else f", {plan.counts[plan.internal]:,} empty"
-        parents = _keyed(
-            parent_keys,
-            parent_side,
-            keys_seed,
-            on_parent,
-            f"parents -- {layout.roots:,} roots, {sum(layout.internal):,} nodes "
-            f"with children{empty} --",
-        )
+        if parent_keys is not None:
+            parents = _keyed(
+                parent_keys,
+                parent_side,
+                keys_seed,
+                on_parent,
+                f"parents -- {layout.roots:,} roots, {sum(layout.internal):,} "
+                f"nodes with children{empty} --",
+            )
+            base = 0
+        else:
+            # The declaration's first `parent_side` references, and the
+            # leaves it draws after them.
+            parents = _references(child, pool, pool_seed, on_parent, from_column)
+            base = parent_side
         parents = frames.plain(parents).cast(df.schema[child])
-        leaves = _references(child, pool, pool_seed, on_leaf, from_column)
+        leaves = _leaf_references(
+            child,
+            pool,
+            pool_seed,
+            on_leaf,
+            base,
+            from_column,
+            plan,
+            branch_keys,
+            keys_seed,
+            df.schema[child],
+        )
         refs = pl.concat([parents, leaves.alias(parents.name)]).gather(order)
     else:
         refs = _references(child, pool, pool_seed, indices, layout.roots + n)

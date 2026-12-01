@@ -16,7 +16,16 @@ import datetime as dt
 from decimal import Decimal
 
 import polars as pl
-from polspec import Check, ColRule, ColSpec, ForeignKey, Hierarchy, TableSpec, col
+from polspec import (
+    Check,
+    ColRule,
+    ColSpec,
+    ForeignKey,
+    Hierarchy,
+    PolymorphicKey,
+    TableSpec,
+    col,
+)
 
 # ---------------------------------------------------------------------------
 # Column matrix -- one declared column per case, round-tripped in isolation.
@@ -471,6 +480,48 @@ KEYED_TREE = TableSpec(
         child="child", parent="parent", max_depth=3, kind="kind", internal="branch"
     ),
     foreign_keys=[ForeignKey("parent", references="F", ref_columns="id")],
+)
+
+# A polymorphic key (2.3): alone, drawn with replacement by the drawn kind,
+# and unique, its kind written in exact shares; then on a hierarchy's child
+# column, each kind's leaves from its branch's table.
+POLY_DOCS = TableSpec(
+    "D", {"id": ColSpec(pl.String, unique=True, pattern=r"^D[0-9]{6}$")}
+)
+POLY_IMAGES = TableSpec(
+    "I", {"id": ColSpec(pl.String, unique=True, pattern=r"^I[0-9]{6}$")}
+)
+_POLY_KINDS = ColSpec(
+    pl.Enum(["doc", "image", "link"]), choices={"doc": 0.5, "image": 0.3, "link": 0.2}
+)
+_POLY_TARGETS = {"doc": ("D", "id"), "image": ("I", "id"), "link": None}
+POLY_KEY = TableSpec(
+    "P",
+    {"kind": _POLY_KINDS, "ref": ColSpec(pl.String, nullable=True)},
+    foreign_keys=[PolymorphicKey("ref", on="kind", targets=_POLY_TARGETS)],
+)
+POLY_UNIQUE = TableSpec(
+    "U",
+    {"kind": _POLY_KINDS, "ref": ColSpec(pl.String, unique=True)},
+    foreign_keys=[PolymorphicKey("ref", on="kind", targets=_POLY_TARGETS)],
+)
+POLY_TREE = TableSpec(
+    "T",
+    {
+        "child": ColSpec(pl.String, unique=True),
+        "parent": ColSpec(pl.String),
+        "kind": ColSpec(
+            pl.Enum(["doc", "folder"]), choices={"doc": 0.9, "folder": 0.1}
+        ),
+    },
+    hierarchy=Hierarchy(
+        child="child", parent="parent", max_depth=3, kind="kind", internal="folder"
+    ),
+    foreign_keys=[
+        PolymorphicKey(
+            "child", on="kind", targets={"doc": ("D", "id"), "folder": ("F", "id")}
+        )
+    ],
 )
 
 # Table cases a stream cannot hold to the whole frame: a hierarchy laid out

@@ -16,6 +16,7 @@ from polspec.validation.constraints._base import (
     is_dtype_compatible,
 )
 from polspec.validation.constraints._relations import (
+    Branch,
     foreign_key_findings,
     hierarchy_constraints,
     hierarchy_findings,
@@ -25,6 +26,7 @@ from polspec.validation.constraints._values import column_constraints
 
 __all__ = [
     "MAX_SAMPLES",
+    "Branch",
     "Constraint",
     "column_constraints",
     "foreign_key_findings",

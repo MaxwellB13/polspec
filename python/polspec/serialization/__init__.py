@@ -33,8 +33,8 @@ from polspec.serialization.fields import (
     check_to_source,
     check_unknown_keys,
     colspec_to_source,
-    fk_to_source,
     hierarchy_to_source,
+    key_to_source,
     tablespec_from_data,
     tablespec_to_data,
 )
@@ -410,6 +410,7 @@ _POLSPEC_IMPORTS = (
     "FrameSpec",
     "ForeignKey",
     "Hierarchy",
+    "PolymorphicKey",
     "Registry",
     "col",
 )
@@ -452,6 +453,8 @@ def _python_class(spec: TableSpec) -> tuple[set[str], list[str]]:
         imports.add("ColRule")
     if spec.foreign_keys:
         imports.add("ForeignKey")
+    if spec.polymorphic_keys:
+        imports.add("PolymorphicKey")
     if spec.hierarchy is not None:
         imports.add("Hierarchy")
     if has_rules or has_validators or persistable_checks or has_derived:
@@ -469,8 +472,8 @@ def _python_class(spec: TableSpec) -> tuple[set[str], list[str]]:
     if spec.unique_together:
         groups = ", ".join(repr(list(group)) for group in spec.unique_together)
         body.append(f"    __unique_together__ = [{groups}]")
-    if spec.foreign_keys:
-        fks = ", ".join(fk_to_source(fk) for fk in spec.foreign_keys)
+    if spec.declared_keys:
+        fks = ", ".join(key_to_source(k) for k in spec.declared_keys)
         body.append(f"    __foreign_keys__ = [{fks}]")
     if spec.hierarchy is not None:
         body.append(f"    __hierarchy__ = {hierarchy_to_source(spec.hierarchy)}")

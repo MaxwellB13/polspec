@@ -44,7 +44,7 @@ from polspec.errors import (
     RegistryError,
     SpecError,
 )
-from polspec.foreign_key import bound_to
+from polspec.foreign_key import bound_branches, bound_to, key_branches
 from polspec.frames import to_eager
 from polspec.generation.seeds import stable_seed
 from polspec.render import registry_to_mermaid
@@ -328,11 +328,27 @@ class Registry:
                     continue
                 newly_bound = newly_bound or fk.target is not target
                 keys.append(bound_to(fk, target))
+            polymorphic = []
+            for key in spec.polymorphic_keys:
+                for fk in key.branches.values():
+                    if require_known and fk.references not in self._specs:
+                        raise RegistryError(
+                            f"PolymorphicKey {key.name!r} on {name!r} references "
+                            f"{fk.references!r}, which is not in the registry "
+                            f"({', '.join(self._specs)})"
+                        )
+                    target = self._specs.get(fk.references)
+                    newly_bound = newly_bound or (
+                        target is not None and fk.target is not target
+                    )
+                polymorphic.append(bound_branches(key, self._specs))
             if not newly_bound:
                 bound[name] = spec
                 continue
             try:
-                bound[name] = dataclasses.replace(spec, foreign_keys=tuple(keys))
+                bound[name] = dataclasses.replace(
+                    spec, foreign_keys=tuple(keys), polymorphic_keys=tuple(polymorphic)
+                )
             except SpecError as exc:
                 raise RegistryError(str(exc)) from exc
         return bound
@@ -390,10 +406,11 @@ class Registry:
                         )
 
     def parents(self, key: Any) -> tuple[str, ...]:
-        """Names of the specs one spec's foreign keys point at, self excluded."""
+        """Names of the specs one spec's foreign keys point at, self
+        excluded -- every branch of a polymorphic key's among them."""
         spec = self[key]
         seen: dict[str, None] = {}
-        for fk in spec.foreign_keys:
+        for fk in key_branches(spec):
             if fk.references != "self":
                 seen.setdefault(fk.references, None)
         return tuple(seen)

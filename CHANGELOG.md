@@ -36,8 +36,41 @@ page promises; before 1.0, a minor version could break any of them.
   leaves the column to its declaration, as for any key. `cycles=` and
   `self_references=` beside a parent key alone are refused, since they
   would point a parent at a node its parent cannot hold.
+- **`PolymorphicKey(column, on=, targets=)`**: a column holding a key of
+  one of several tables, the table named by another column of the row --
+  an `item_id` that is a document's id where `item_kind` is `"document"`
+  and an image's where it is `"image"`. Declared in `__foreign_keys__` and
+  held as `TableSpec.polymorphic_keys`. `on` holds a finite set of values
+  (`choices`, an `Enum`, a `Boolean`), each with a target `(Spec,
+  "column")` or `None` for a table not modelled yet; a value without an
+  entry, or an entry for no value, is refused. Validation checks each
+  branch over its own rows as a foreign key, one `foreign_key` finding a
+  branch whose `details` name it; a `None` branch is not checked. A
+  registry generates every branch's table first and binds and checks a
+  branch named by a string, `to_markdown` lists the branches,
+  `to_mermaid` draws an edge a branch, and `diff` reports a branch added,
+  removed or retargeted.
+- **A polymorphic key generates.** Each row's key is drawn from the table
+  its `on` value names: with replacement, after `on` is drawn, by the
+  row's position and a seed of the branch's own, so adding a branch moves
+  no other. A unique column's key writes `on` itself, in exact shares of
+  its weights (null taking its own share when `on` is nullable), and
+  draws each branch's rows without replacement; a table too small for its
+  branch's share is refused with the count needed, and tables whose keys
+  overlap are refused with how many, since a row's key comes from its
+  branch's table alone. A `None` branch, or one whose table is not given,
+  keeps the column's own draw. On a hierarchy's child column, keyed by the
+  hierarchy's kind, the key supplies its references: each kind's
+  childless nodes from its branch's table, and the roots and nodes with
+  children from the parent key's -- or, without one, from the internal
+  kind's branch, which must name the parent key's table when both are
+  declared. Every streaming verb gives `generate()`'s rows. A unique key
+  cannot keep checks, and a tree keyed so refuses `cycles=` and
+  `self_references=`.
 - **Spec files** hold `levels:`, `kind:` and `internal:` under
-  `hierarchy:`, each written only when set; the format stays at version 4.
+  `hierarchy:`, and a polymorphic key as an entry of `foreign_keys:` with
+  `kind: polymorphic`, `column:`, `on:` and `targets:`, each written only
+  when used; the format stays at version 4.
 
 ### Changed
 

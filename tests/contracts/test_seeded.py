@@ -44,6 +44,11 @@ from cases import (
     KEPT,
     KEYED_TREE,
     KEYED_TREE_PARENT,
+    POLY_DOCS,
+    POLY_IMAGES,
+    POLY_KEY,
+    POLY_TREE,
+    POLY_UNIQUE,
     STREAMED,
     STREAMED_PARENT,
     TABLE_CASES,
@@ -126,6 +131,20 @@ def _cases() -> dict[str, Callable[[], pl.DataFrame]]:
             )
         )
     )
+    images = {
+        "D": generate(POLY_DOCS, 600, seed=43),
+        "I": generate(POLY_IMAGES, 600, seed=47),
+        **folders,
+    }
+    for name, spec in (
+        ("polymorphic", POLY_KEY),
+        ("polymorphic/unique", POLY_UNIQUE),
+        ("polymorphic/hierarchy", POLY_TREE),
+    ):
+        cases[name] = lambda spec=spec: generate(spec, 400, seed=53, references=images)
+        cases[f"{name}/batches"] = lambda spec=spec: pl.concat(
+            list(generate_batches(spec, 400, batch_size=97, seed=53, references=images))
+        )
     return cases
 
 

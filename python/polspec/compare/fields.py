@@ -1139,6 +1139,28 @@ def _compare_foreign_keys(old: TableSpec, new: TableSpec) -> list[DriftFinding]:
     )
 
 
+def _compare_polymorphic_keys(old: TableSpec, new: TableSpec) -> list[DriftFinding]:
+    """A polymorphic key's branches, each as a foreign key of its own: a
+    branch added is `constraint_added`, one removed `constraint_removed`,
+    and one retargeted both, as a foreign key retargeted is (2.3)."""
+
+    def branches(spec: TableSpec) -> list[tuple]:
+        return [
+            (
+                f"{key.name}:{value}",
+                (key.column, key.on),
+                None if fk is None else (fk.references, fk.ref_columns),
+            )
+            for key in spec.polymorphic_keys
+            for value, fk in key.targets.items()
+            if fk is not None
+        ]
+
+    return _table_named(
+        "foreign_key", branches(old), branches(new), lambda b: b[0], lambda b: b[1]
+    )
+
+
 def _compare_hierarchy(old: TableSpec, new: TableSpec) -> list[DriftFinding]:
     return _table_named(
         "hierarchy",
@@ -1250,6 +1272,7 @@ TABLE_COMPARATORS: dict[str, TableComparator] = {
     "unique_together": _compare_unique_together,
     "foreign_keys": _compare_foreign_keys,
     "hierarchy": _compare_hierarchy,
+    "polymorphic_keys": _compare_polymorphic_keys,
     "order_by": _compare_order,
     "descending": _table_ignore,  # compared with `order_by`, as one claim
     "order": _compare_order_given,
