@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Unpack, cast, overload
 import polars as pl
 
 from polspec._removed import removed, renamed_keywords
+from polspec._tablespec.uniqueness import parse_unique_together
 from polspec.catspec import CatSpec
 from polspec.checks import Check, DeclaredCheck
 from polspec.errors import SpecError
@@ -37,7 +38,7 @@ from polspec.foreign_key import ForeignKey, PolymorphicKey
 from polspec.hierarchy import Hierarchy
 from polspec.rules import ColRule
 from polspec.spec import ColSpec, is_dtype
-from polspec.tablespec import ColumnNames, TableSpec, parse_unique_together
+from polspec.tablespec import ColumnNames, TableSpec
 
 if TYPE_CHECKING:
     import os

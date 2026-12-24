@@ -2,7 +2,7 @@
 
 What a column can declare beside `derive`. The columns it reads, and
 whether they can be null, are the table's to check: see
-`TableSpec._validate_derived`.
+`polspec._tablespec.columns.derived`.
 
 Internal: not part of the public API.
 """

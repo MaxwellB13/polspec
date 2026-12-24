@@ -118,15 +118,15 @@ def apply_foreign_key(
     df: pl.DataFrame,
     columns: dict[str, ColSpec],
     fk: ForeignKey,
-    parent_df: pl.DataFrame,
+    parent_keys: pl.DataFrame,
     seed: int | None,
     *,
     row_offset: int = 0,
     key_seed: int | None = None,
-    parent_keys: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
-    """Overwrites `fk`'s non-null local values with values drawn from `parent_df`,
-    so generated data satisfies referential integrity by construction.
+    """Overwrites `fk`'s non-null local values with values drawn from
+    `parent_keys` (`parent_keys_of` its parent), so generated data satisfies
+    referential integrity by construction.
 
     Already-null local values are left untouched (they already reflect the
     column's declared null_probability); only non-null values are replaced.
@@ -148,18 +148,15 @@ def apply_foreign_key(
     own rows, whose parent is the window itself -- the draw is the window's
     own, from `seed`.
 
-    `parent_df` for a self-referencing key is the frame as it stands when
-    this pass runs, so a key reading a column another key rewrote draws from
-    the values that column ended up with. `parent_keys`, when given, are
-    `parent_keys_of(fk, parent_df)` read once already.
+    A self-referencing key's parent is the frame as it stands when this pass
+    runs, so a key reading a column another key rewrote draws from the values
+    that column ended up with.
     """
     if df.height == 0:
         return df
     local_cols = list(fk.columns)
     ref_cols = list(fk.ref_columns)
 
-    if parent_keys is None:
-        parent_keys = parent_keys_of(fk, parent_df)
     if parent_keys.height == 0:
         raise GenerationError(
             f"ForeignKey '{fk.name}' cannot generate values: the referenced "
