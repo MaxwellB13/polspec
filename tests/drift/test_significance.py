@@ -234,6 +234,19 @@ _REWRITTEN = {
             ),
         },
     ),
+    "rules_nulls": TableSpec(
+        "RNu",
+        {
+            "k": ColSpec(pl.Enum(["a", "b"])),
+            "v": ColSpec(
+                pl.Int64,
+                bounds=(1, 9),
+                nullable=True,
+                null_probability=0.1,
+                rules=[ColRule(when=col("k") == "a", choices=[None])],
+            ),
+        },
+    ),
     "unique_together_nulls": TableSpec(
         "UN",
         {

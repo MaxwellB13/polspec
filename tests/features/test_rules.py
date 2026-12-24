@@ -5,6 +5,9 @@ predicates `when` accepts, and that rules behave the same under
 `method="cartesian"`.
 """
 
+import datetime as dt
+from decimal import Decimal
+
 import polars as pl
 import pytest
 from polspec import (
@@ -15,7 +18,11 @@ from polspec import (
     SpecError,
     TableSpec,
     col,
+    from_dict,
+    generate,
+    generate_batches,
     inspect,
+    to_dict,
 )
 
 # ---------------------------------------------------------------------------
@@ -286,3 +293,89 @@ def test_a_rule_that_cannot_be_evaluated_stops_the_rules_after_it():
     assert inspect(spec, full).passed
     wrong = full.with_columns(carrier=pl.Series(["RM", "RM"]))
     assert [f.code for f in inspect(spec, wrong)] == ["rule"]
+
+
+# ---------------------------------------------------------------------------
+# a rule that writes nulls
+# ---------------------------------------------------------------------------
+
+
+_NULLED = {
+    "string": {"dtype": pl.String},
+    "enum": {"dtype": pl.Enum(["x", "y"])},
+    "int": {"dtype": pl.Int64, "bounds": (1, 9)},
+    "float": {"dtype": pl.Float64, "bounds": (0, 1)},
+    "decimal": {"dtype": pl.Decimal(10, 2), "bounds": (Decimal(1), Decimal(9))},
+    "date": {
+        "dtype": pl.Date,
+        "bounds": (dt.date(2026, 1, 1), dt.date(2026, 12, 31)),
+    },
+}
+
+
+@pytest.mark.parametrize("case", _NULLED)
+def test_a_rule_choosing_none_makes_its_rows_null(case):
+    """A bounded column raised a bare TypeError here, comparing None to its
+    bounds, and an Enum refused None as though it were a category."""
+    spec = TableSpec(
+        "T",
+        {
+            "k": ColSpec(pl.Enum(["a", "b"])),
+            "v": ColSpec(
+                nullable=True,
+                null_probability=0,
+                rules=[ColRule(when=col("k") == "a", choices=[None])],
+                **_NULLED[case],
+            ),
+        },
+    )
+    frame = generate(spec, 500, seed=1)
+    assert (frame["v"].is_null() == (frame["k"] == "a")).all()
+    assert inspect(spec, frame).passed
+    batches = pl.concat(generate_batches(spec, 500, batch_size=100, seed=1))
+    assert batches.equals(frame)
+    assert from_dict(to_dict(spec)) == spec
+
+    filled = frame.with_columns(pl.col("v").fill_null(strategy="forward"))
+    filled = filled.with_columns(pl.col("v").fill_null(strategy="backward"))
+    (finding,) = inspect(spec, filled)
+    assert finding.code == "rule"
+    assert finding.count == (frame["k"] == "a").sum()
+
+
+def test_a_rule_may_choose_none_among_values():
+    spec = TableSpec(
+        "T",
+        {
+            "k": ColSpec(pl.Enum(["a", "b"])),
+            "v": ColSpec(
+                pl.Int64,
+                bounds=(1, 9),
+                nullable=True,
+                null_probability=0,
+                rules=[ColRule(when=col("k") == "a", choices={None: 3, 5: 1})],
+            ),
+        },
+    )
+    frame = generate(spec, 4_000, seed=1)
+    matched = frame.filter(pl.col("k") == "a")["v"]
+    assert set(matched.to_list()) == {None, 5}
+    assert 0.7 < matched.null_count() / len(matched) < 0.8
+    assert inspect(spec, frame).passed
+
+
+@pytest.mark.parametrize("bounds", [None, (1, 9)])
+def test_a_rule_choosing_none_needs_a_nullable_column(bounds):
+    """It was accepted, and generated a frame its own spec refused."""
+    with pytest.raises(SpecError, match="not nullable"):
+        ColSpec(
+            pl.Int64,
+            bounds=bounds,
+            nullable=False,
+            rules=[ColRule(when=col("k") == "a", choices=[None])],
+        )
+
+
+def test_none_among_a_bounded_columns_own_choices_is_refused_by_name():
+    with pytest.raises(SpecError, match="null_probability"):
+        ColSpec(pl.Int64, bounds=(1, 9), nullable=True, choices=[1, None])

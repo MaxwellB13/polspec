@@ -633,12 +633,16 @@ def test_any_name_is_written_as_python_or_refused_by_name(spec, seed):
 @given(spec=specs(), seed=_SEEDS)
 def test_a_drawn_spec_does_not_drift_from_its_own_output(spec, seed):
     """0.14.0's promise, over specs nobody wrote down: data a spec generated
-    -- enough of it for the statistics to speak -- is not drift from it."""
+    -- enough of it for the statistics to speak -- is not drift from it.
+
+    Held at a significance far below drift's own 0.001: at that, one honest
+    measurement in a thousand is a finding, and a deep run makes many
+    thousands of them."""
     try:
         frame = generate(spec, 3_000, seed=seed)
     except GenerationError:
         assume(False)  # a unique domain smaller than 3,000 rows, refused by name
-    report = drift(spec, frame)
+    report = drift(spec, frame, significance=1e-9)
     assert report.unchanged, report.findings
 
 

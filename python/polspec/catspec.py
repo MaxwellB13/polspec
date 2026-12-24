@@ -114,44 +114,6 @@ def _categories_identity(cats: pl.Categories) -> tuple[str, str, str]:
 
 
 # ---------------------------------------------------------------------------
-
-
-class _Accessor:
-    """Attribute, item and call access to one kind of entry.
-
-    `cats.enum.STATUS`, `cats.enum["STATUS"]` and `cats.enum("STATUS")` are the
-    same lookup. Naming the kind is what distinguishes these from `cats.STATUS`:
-    they refuse an entry of the other kind rather than quietly returning it.
-    """
-
-    __slots__ = ("_kind", "_spec")
-
-    def __init__(self, spec: CatSpec, kind: Kind) -> None:
-        self._spec = spec
-        self._kind = kind
-
-    def __call__(self, name: str) -> pl.DataType:
-        return self[name]
-
-    def __getitem__(self, name: str) -> pl.DataType:
-        if self._kind == "enum":
-            return pl.Enum(self._spec.get_enum(name))
-        return pl.Categorical(self._spec.get_categorical(name))
-
-    def __getattr__(self, name: str) -> pl.DataType:
-        if name.startswith("_"):
-            raise AttributeError(name)
-        try:
-            return self[name]
-        except KeyError as exc:
-            raise AttributeError(str(exc)) from None
-
-    def __repr__(self) -> str:
-        entries = self._spec.enums if self._kind == "enum" else self._spec.categoricals
-        return f"<{self._kind} accessor: {list(entries)}>"
-
-
-# ---------------------------------------------------------------------------
 # The class body
 # ---------------------------------------------------------------------------
 

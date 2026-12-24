@@ -109,8 +109,27 @@ ColRule(
     Two columns whose rules each read what the other writes have no such
     order, and are refused at declaration with `SpecError`.
 
-A rule also overwrites nulls on matching rows, so a nullable column with a rule
-ends up with fewer nulls than `null_probability` suggests.
+A rule leaves a null that was already drawn alone, so a nullable column keeps
+its `null_probability` on matching rows too. To *make* a column null where a
+condition holds, choose `None`:
+
+```python
+import datetime as dt
+
+class Tickets(FrameSpec):
+    state = ColSpec(pl.Enum(["open", "closed"]))
+    closed_on = ColSpec(
+        pl.Date,
+        bounds=(dt.date(2026, 1, 1), dt.date(2026, 12, 31)),
+        nullable=True,
+        null_probability=0,  # a closed ticket always has its date
+        rules=[ColRule(when=col("state") == "open", choices=[None])],
+    )
+```
+
+Every open ticket is generated with no closing date, and `validate()` reports
+one that has a date. The column must be `nullable`. The rule is one-way: a
+closed ticket with no date still validates, since the column allows nulls.
 
 ## Single-column predicates — `validators`
 
