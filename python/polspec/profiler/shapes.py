@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import polars as pl
 
+from polspec import frames
 from polspec.profiler.formats import FORMAT_PROBE_ROWS
 
 # The shapes a code-like column's values may have between them, each an
@@ -82,7 +83,8 @@ def shape_pattern(non_null: pl.Series) -> tuple[str, int] | None:
     shaped = [r for r in runs if r is not None]
     drawn = _shape_drawn(shaped, head.unique())
     if drawn is not None and (
-        len(head) == len(non_null) or non_null.str.contains(drawn[0]).all()
+        len(head) == len(non_null)
+        or frames.every(non_null, lambda v: v.str.contains(drawn[0]))
     ):
         return drawn
     if non_null.str.contains(_MARKS).any():
