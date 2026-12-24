@@ -622,6 +622,25 @@ def _profile_mixed(n: int) -> None:
     polspec.profile(_frame_of(Mixed11, n))
 
 
+class LowText(FrameSpec):
+    """Text of a few values, which profiles to an Enum."""
+
+    status = ColSpec(pl.String, choices={"NEW": 0.2, "PAID": 0.5, "SHIPPED": 0.3})
+
+
+class FreeText(FrameSpec):
+    """Text of no format or shape, every value distinct."""
+
+    note = ColSpec(pl.String, string_length=(20, 40))
+
+
+def _profile_of(spec: type[FrameSpec]) -> Callable[[int], None]:
+    def run(n: int) -> None:
+        polspec.profile(_frame_of(spec, n))
+
+    return run
+
+
 def _profile_uuid(n: int) -> None:
     polspec.profile(_frame_of(OneUuid, n))
 
@@ -839,6 +858,8 @@ CASES: tuple[Case, ...] = (
     Case("validate_enum", "regression", (1_000_000,), _validate_enum),
     Case("profile_mixed11", "regression", (1_000_000,), _profile_mixed),
     Case("profile_uuid", "regression", (1_000_000,), _profile_uuid),
+    Case("profile_low_text", "regression", (1_000_000,), _profile_of(LowText)),
+    Case("profile_free_text", "regression", (1_000_000,), _profile_of(FreeText)),
     # What 2.0 speeds up, against which its exit criteria are measured.
     *_threaded("five", FIXTURE_SIZES, _polspec(Five)),
     Case("string_t1", "regression", (1_000_000,), _polspec(OneString), threads=1),

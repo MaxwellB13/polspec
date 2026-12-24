@@ -40,6 +40,8 @@ from typing import Any, Literal
 
 import polars as pl
 
+from polspec import frames
+
 # A probe of this many present values is parsed before the whole column, so
 # free text is ruled out without reading all of it.
 PROBE = 1_000
@@ -106,12 +108,45 @@ def blank_as_null(text: pl.Series) -> pl.Series:
     )
 
 
+class _Stripped:
+    """A text column stripped, with empty text a null, a part at a time.
+
+    Most text is ruled out by its first values, so `probe` reads only as
+    many of them as it needs, and the whole column is stripped only when
+    something asks for it.
+    """
+
+    def __init__(self, text: pl.Series) -> None:
+        self._text = text
+
+    @functools.cached_property
+    def values(self) -> pl.Series:
+        """Every value."""
+        return blank_as_null(self._text)
+
+    @functools.cached_property
+    def present(self) -> pl.Series:
+        """Every value that is not null."""
+        return self.values.drop_nulls()
+
+    @functools.cached_property
+    def probe(self) -> pl.Series:
+        """The first `PROBE` present values, or all of them if fewer."""
+        rows = PROBE
+        while rows < len(self._text):
+            found = blank_as_null(self._text.head(rows)).drop_nulls()
+            if len(found) >= PROBE:
+                return found.head(PROBE)
+            rows *= 8
+        return self.present.head(PROBE)
+
+
 def _all(present: pl.Series, pattern: str) -> bool:
-    return bool(present.str.contains(pattern).all())
+    return frames.every(present, lambda v: v.str.contains(pattern))
 
 
 def _any(present: pl.Series, pattern: str) -> bool:
-    return bool(present.str.contains(pattern).any())
+    return not frames.every(present, lambda v: ~v.str.contains(pattern))
 
 
 def _boolean(values: pl.Series) -> pl.Series | None:
@@ -187,23 +222,22 @@ def infer(text: pl.Series) -> Parsed | None:
     """`text` as the first type every present value parses as, named as it
     was; None when there is no such type, or no present value, or two
     formats read the values differently."""
-    values = blank_as_null(text)
-    present = values.drop_nulls()
-    if present.is_empty():
+    stripped = _Stripped(text)
+    probe = stripped.probe
+    if probe.is_empty():
         return None
-    probe = present.head(PROBE)
     for parse in _IN_ORDER:
         if _parsed(parse, probe) is None:
             continue
-        parsed = _parsed(parse, values)
+        parsed = _parsed(parse, stripped.values)
         if parsed is not None:
             return Parsed(parsed.alias(text.name))
         # The first values fit a type the rest do not: they are no guide to
         # the column, so every later type is tried on all of it. A column
         # of whole numbers that turns to decimals past its first values is
         # a Float64, which the whole numbers alone would refuse.
-        probe = present
-    readings = _readings(values, probe)
+        probe = stripped.present
+    readings = _readings(stripped, probe)
     if len(readings) != 1:
         return None
     (fmt, parsed), *_ = readings.values()
@@ -243,9 +277,9 @@ def _written_as(values: pl.Series, kind: Temporal, fmt: str) -> pl.Series | None
 
 
 def _readings(
-    values: pl.Series, probe: pl.Series
+    stripped: _Stripped, probe: pl.Series
 ) -> dict[tuple[str, int], tuple[str, pl.Series]]:
-    """Each distinct reading of `values` a `TEXT_FORMATS` entry gives, keyed
+    """Each distinct reading of `stripped`'s values a `TEXT_FORMATS` entry gives, keyed
     by the values read, with the first entry to give it. One reading is the
     column's type; two are an ambiguity; none, no fit."""
     if not bool(probe.str.contains(_LOOKS_TEMPORAL).all()):
@@ -254,7 +288,7 @@ def _readings(
     for kind, fmt in _shaped_like(probe, TEXT_FORMATS, share=1.0):
         if _written_as(probe, kind, fmt) is None:
             continue
-        parsed = _written_as(values, kind, fmt)
+        parsed = _written_as(stripped.values, kind, fmt)
         if parsed is None:
             continue
         key = (kind, int(parsed.hash(seed=0).sum()))
@@ -315,12 +349,11 @@ def stays_text(text: pl.Series) -> str | None:
     Nearly a date is most of the values parsing as one; nearly a number is
     most of them looking like one -- digits and the marks numbers are
     written with -- since a column of `1,500,000.00` parses not at all."""
-    values = blank_as_null(text)
-    present = values.drop_nulls()
-    if present.is_empty():
+    stripped = _Stripped(text)
+    probe = stripped.probe
+    if probe.is_empty():
         return None
-    probe = present.head(PROBE)
-    readings = _readings(values, probe)
+    readings = _readings(stripped, probe)
     if len(readings) > 1:
         formats = " and ".join(f"'{fmt}'" for fmt, _ in readings.values())
         return (
@@ -332,11 +365,13 @@ def stays_text(text: pl.Series) -> str | None:
             parsed = _lenient(probe, kind, fmt)
             if parsed is None or _share(parsed.is_not_null()) < NEARLY:
                 continue
+            present = stripped.present
             whole = _lenient(present, kind, fmt)
             if whole is not None:
                 return _stray(present.filter(whole.is_null()), f"a {kind} ('{fmt}')")
     if _share(_looks_numeric(probe)) < NEARLY:
         return None
+    present = stripped.present
     stray = present.filter(present.cast(pl.Float64, strict=False).is_null())
     if stray.len():
         return _stray(stray, "a number")

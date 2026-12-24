@@ -12,7 +12,7 @@ Internal: not part of the public API.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 import polars as pl
@@ -24,6 +24,7 @@ __all__ = [
     "References",
     "column",
     "columns",
+    "every",
     "fresh",
     "is_pattern",
     "plain",
@@ -78,6 +79,32 @@ def value_counts(series: pl.Series) -> pl.DataFrame:
     """`series`' distinct values and how often each occurs, as the columns
     `PLAIN` and `COUNT` -- whatever the series is named, `count` included."""
     return series.alias(PLAIN).value_counts(name=COUNT)
+
+
+# Values below which `every` asks its question in one piece, and the most
+# pieces it asks in: past sixteen, more threads read no faster.
+_SLICE_MIN = 16_384
+_SLICES = 16
+
+
+def every(values: pl.Series, holds: Callable[[pl.Expr], pl.Expr]) -> bool:
+    """Whether `holds`, a condition on one value, is true of every one of
+    `values`; a null answer is not held against it.
+
+    Polars runs one expression over one column on one thread, so a pattern
+    over a long column is asked of slices of it, which run at once."""
+    size = len(values)
+    pieces = max(1, min(_SLICES, pl.thread_pool_size(), size // _SLICE_MIN))
+    step = -(-size // pieces)
+    answers = (
+        values.alias(PLAIN)
+        .to_frame()
+        .select(
+            holds(pl.col(PLAIN).slice(i * step, step)).all().alias(str(i))
+            for i in range(pieces)
+        )
+    )
+    return all(answers.row(0))
 
 
 def fresh(base: str, taken: Iterable[str]) -> str:

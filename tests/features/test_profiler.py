@@ -790,3 +790,38 @@ def test_describe_takes_back_what_a_keyword_asks_for():
 def test_describe_with_an_options_object_says_to_set_its_fields():
     with pytest.raises(TypeError, match="set its fields instead"):
         polspec.profile(_orders(), describe=True, options=polspec.ProfileOptions())
+
+
+# ---------------------------------------------------------------------------
+# questions a probe of the column answers, where only its end says otherwise
+# ---------------------------------------------------------------------------
+
+_LONG = 40_000  # past every probe, and long enough to be read in slices
+
+
+def test_a_repeat_on_the_last_row_is_no_key():
+    keys = [f"K{i:06d}" for i in range(_LONG)]
+    assert polspec.profile(pl.DataFrame({"k": keys})).columns["k"].unique
+    late = pl.DataFrame({"k": [*keys[:-1], keys[0]]})
+    assert not polspec.profile(late).columns["k"].unique
+
+
+def test_a_column_of_few_values_until_its_last_rows_is_no_enum():
+    values = ["x"] * (_LONG - 60) + [f"y{i}" for i in range(60)]
+    column = polspec.profile(pl.DataFrame({"v": values})).columns["v"]
+    assert column.dtype == pl.String
+
+
+def test_a_value_on_the_last_row_keeps_a_column_from_its_format():
+    emails = [f"u{i}@example.org" for i in range(_LONG)]
+    assert polspec.profile(pl.DataFrame({"v": emails})).columns["v"].format == "email"
+    spoilt = pl.DataFrame({"v": [*emails[:-1], "nobody"]})
+    assert polspec.profile(spoilt).columns["v"].format is None
+
+
+def test_numbers_behind_many_blanks_are_still_found():
+    values = ["  "] * _LONG + [str(i) for i in range(2_000)]
+    spec = polspec.profile(pl.DataFrame({"v": values}), parse_text=True)
+    assert spec.columns["v"].dtype == pl.Int64
+    stops = pl.DataFrame({"v": [*values, "n/a"]})
+    assert polspec.profile(stops, parse_text=True).columns["v"].dtype == pl.String

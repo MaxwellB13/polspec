@@ -18,6 +18,7 @@ from polspec._text import infer as infer_text
 from polspec.bound import Bound
 from polspec.constants import DEFAULT_NULL_PROBABILITY
 from polspec.dtypes import field_dtypes, map_entries
+from polspec.profiler.distinct import Distinct
 from polspec.profiler.formats import (
     FORMAT_MIN_DISTINCT,
     FORMAT_PROBE_ROWS,
@@ -218,11 +219,10 @@ def _list(c: _Column) -> ColSpec:
 
 
 def _text(c: _Column) -> ColSpec:
-    # Counted once, for the text profile and the key check both: hashing a
-    # million strings is most of what profiling one costs.
-    distinct = c.non_null.n_unique()
-    described = _profile_textual(c, distinct)
-    return _as_key(described, c.non_null, c.options, c.top, distinct=distinct)
+    # Asked of one object by the text profile and the key check both, so
+    # what one of them counts the other does not count again.
+    distinct = Distinct(c.non_null)
+    return _as_key(_profile_textual(c, distinct), distinct, c.options, c.top)
 
 
 def _boolean(c: _Column) -> ColSpec:
@@ -237,7 +237,7 @@ def _integer(c: _Column) -> ColSpec:
     described = c.spec(
         dtype=c.dtype, bounds=rounded_bounds(extent, c.dtype, c.options.round_bounds)
     )
-    keyed = _as_key(described, c.non_null, c.options, c.top)
+    keyed = _as_key(described, Distinct(c.non_null), c.options, c.top)
     return keyed if keyed.unique else _shaped(keyed, c.non_null, c.options)
 
 
@@ -339,43 +339,20 @@ _FAMILIES: tuple[
 
 
 def _as_key(
-    column: ColSpec,
-    non_null: pl.Series,
-    options: ProfileOptions,
-    top: bool,
-    *,
-    distinct: int | None = None,
+    column: ColSpec, distinct: Distinct, options: ProfileOptions, top: bool
 ) -> ColSpec:
     """`column` declared unique, when asked to look for keys and every one
     of enough values is distinct. Only an integer or a text column: a float
-    or a timestamp is all distinct by nature, without being a key.
-    `distinct` is the values' distinct count, when the caller has it."""
+    or a timestamp is all distinct by nature, without being a key."""
     if (
         not options.detect_unique
         or not top
-        or len(non_null) < KEY_MIN_ROWS
+        or len(distinct.values) < KEY_MIN_ROWS
         or column.weights is not None
+        or not distinct.all
     ):
         return column
-    if distinct is None:
-        if _repeats_early(non_null):
-            return column
-        distinct = non_null.n_unique()
-    if distinct != len(non_null):
-        return column
     return dataclasses.replace(column, unique=True)
-
-
-# Values a check for repeats reads before the whole column: most columns
-# that are not keys repeat a value long before the end, and say so here.
-REPEAT_PROBE_ROWS = 4_096
-
-
-def _repeats_early(values: pl.Series) -> bool:
-    """Whether the first values already hold a repeat -- which settles that
-    `values` are not all distinct without hashing all of them."""
-    head = values.head(REPEAT_PROBE_ROWS)
-    return head.n_unique() != len(head)
 
 
 def _shaped(column: ColSpec, non_null: pl.Series, options: ProfileOptions) -> ColSpec:
@@ -387,11 +364,10 @@ def _shaped(column: ColSpec, non_null: pl.Series, options: ProfileOptions) -> Co
     return with_fit(column, fitted) if fitted is not None else column
 
 
-def _profile_textual(c: _Column, distinct: int) -> ColSpec:
+def _profile_textual(c: _Column, distinct: Distinct) -> ColSpec:
     """A String or Categorical column, narrowed to an Enum when it holds few
-    enough distinct values and they repeat; `distinct` is the values'
-    distinct count. A column in `replace=` never narrows: its values are not
-    to be carried over.
+    enough distinct values and they repeat. A column in `replace=` never
+    narrows: its values are not to be carried over.
 
     A template format (an email, a UUID) is named before that: its values are
     identifiers, and an Enum of them would carry the source's own. A finite
@@ -401,31 +377,26 @@ def _profile_textual(c: _Column, distinct: int) -> ColSpec:
     """
     non_null, dtype, spec, options = c.non_null, c.dtype, c.spec, c.options
     keep_values = c.imitate
-    n_unique = distinct
-    max_unique_enum = options.max_unique_enum if keep_values else 0
-    narrows = 0 < n_unique <= max_unique_enum and (
-        n_unique * ENUM_MIN_REPEATS <= len(non_null)
+    narrows = (
+        keep_values
+        and len(non_null) > 0
+        and distinct.at_most(options.max_unique_enum)
+        and distinct.counts.height * ENUM_MIN_REPEATS <= len(non_null)
     )
+    # Enough distinct values to be evidence of a format, or of a shape.
+    varied = not distinct.at_most(FORMAT_MIN_DISTINCT - 1)
 
-    if (
-        options.formats
-        and dtype in (pl.String, pl.Utf8)
-        and n_unique >= FORMAT_MIN_DISTINCT
-    ):
-        named = named_format(
-            non_null, keep_values=keep_values, finite=not narrows, distinct=n_unique
-        )
+    if options.formats and dtype in (pl.String, pl.Utf8) and varied:
+        named = named_format(distinct, keep_values=keep_values, finite=not narrows)
         if named is not None:
             fmt, extras = named
             return spec(dtype=pl.String, format=fmt, extra_values=extras or None)
 
     if narrows:
-        categories = non_null.unique().sort().to_list()
+        categories = distinct.counts[frames.PLAIN].sort().to_list()
         return spec(
             dtype=pl.Enum(categories),
-            _weights=_empirical_weights(non_null, categories)
-            if c.with_weights
-            else None,
+            _weights=_shares(distinct.counts, categories) if c.with_weights else None,
         )
 
     if is_categorical_dtype(dtype):
@@ -435,7 +406,7 @@ def _profile_textual(c: _Column, distinct: int) -> ColSpec:
     if (
         options.patterns
         and keep_values
-        and n_unique >= FORMAT_MIN_DISTINCT
+        and varied
         # Numbers, dates or booleans written as text are no code: their
         # description says what they parse as.
         and infer_text(non_null.head(FORMAT_PROBE_ROWS)) is None
@@ -444,7 +415,7 @@ def _profile_textual(c: _Column, distinct: int) -> ColSpec:
         # Values all distinct may be a key, which a larger stand-in needs
         # more of: its shape must hold SHAPE_KEY_ROOM times as many.
         if found is not None and (
-            n_unique < len(non_null) or found[1] >= SHAPE_KEY_ROOM * n_unique
+            found[1] >= SHAPE_KEY_ROOM * len(non_null) or not distinct.all
         ):
             shaped = found[0]
     return spec(
@@ -539,7 +510,11 @@ def _empirical_weights(
     """
     if len(non_null) == 0:
         return None
-    counts = frames.value_counts(non_null)
+    return _shares(frames.value_counts(non_null), categories)
+
+
+def _shares(counts: pl.DataFrame, categories: list) -> tuple[float, ...]:
+    """Each of `categories`' share of the values `counts` counts."""
     observed = dict(
         zip(
             counts[frames.PLAIN].to_list(),
@@ -547,7 +522,7 @@ def _empirical_weights(
             strict=True,
         )
     )
-    total = float(len(non_null))
+    total = float(counts[frames.COUNT].sum())
     return tuple(observed.get(category, 0) / total for category in categories)
 
 

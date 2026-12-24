@@ -25,6 +25,15 @@ page promises; before 1.0, a minor version could break any of them.
 - `None` among a bounded column's own `choices` is a `SpecError` naming
   `null_probability`, not a `TypeError`.
 
+### Performance
+
+- **`profile()` reads text two to seven times faster**, and every other verb
+  that profiles -- `synthesize`, `profile_all`, `polspec schema infer` --
+  with it. A text column is stripped and parsed only once its first values
+  could be another type, its distinct values are counted only when they are
+  wanted, and a pattern over a long column is matched on several threads.
+  The profile is the same one.
+
 ## [2.3.0] - 2026-12-01
 
 **A hierarchy over other tables.** A link table is usually an edge list

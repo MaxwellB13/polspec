@@ -9,6 +9,7 @@ from __future__ import annotations
 import polars as pl
 
 from polspec import frames
+from polspec.profiler.distinct import Distinct
 from polspec.string_formats import lookup as _lookup_format
 
 # A text column is named a `format` only when at least this many distinct
@@ -49,28 +50,46 @@ FORMAT_MAX_EXTRAS = 5
 FORMAT_PROBE_ROWS = 20_000
 
 
-def _mostly_dotted(non_null: pl.Series, total: int) -> bool:
-    """Whether enough rows hold a dot for a hostname to be named at all: it
-    is named only when its dotted values cover `FORMAT_MIN_SHARE` of the
-    rows. Read without hashing a value, since a column of single words
-    passes the hostname check and would otherwise be counted whole."""
-    dotted = int(non_null.str.contains(".", literal=True).sum())
-    return dotted >= FORMAT_MIN_SHARE * total
+def _dotted(text: pl.Expr) -> pl.Expr:
+    """Whether `text` could be evidence of a hostname: it holds a dot, and
+    its last label is not all digits, as no real hostname's is (RFC 1123)."""
+    return text.str.contains(".", literal=True) & ~text.str.contains(r"\.[0-9]+$")
+
+
+def _mostly_dotted(values: pl.Series) -> bool:
+    """Whether a hostname could be named at all: it is only when `_dotted`
+    values cover `FORMAT_MIN_SHARE` of the rows. Read without hashing a
+    value, since a column of single words, or of decimals, passes the
+    hostname check and would otherwise be counted whole. The first rows
+    settle most columns: once they hold more undotted values than the whole
+    column may, the rest are not read."""
+
+    def undotted(rows: pl.Series) -> int:
+        frame = rows.alias(frames.PLAIN).to_frame()
+        return int(frame.select((~_dotted(frames.column(frames.PLAIN))).sum()).item())
+
+    # One row over, so rounding never rules out what the count would name.
+    allowed = (1 - FORMAT_MIN_SHARE) * len(values) + 1
+    return undotted(values.head(int(allowed * 2) + 1)) <= allowed and (
+        undotted(values) <= allowed
+    )
 
 
 def named_format(
-    non_null: pl.Series, *, keep_values: bool, finite: bool = True, distinct: int
+    distinct: Distinct, *, keep_values: bool, finite: bool = True
 ) -> tuple[str, dict[str, float]] | None:
-    """The format `non_null`'s values have, and the stand-ins beside it with
+    """The format a text column's values have, and the stand-ins beside it with
     their shares; None when no format fits.
 
     Asked of the distinct values, weighted by how often each occurs, with
     the check validation uses -- so a spec that names a format accepts the
     data it was named from. A near miss is kept only with `keep_values`:
     its stand-ins are values of the source. A finite format is tried only
-    with `finite`. `distinct` is how many distinct values `non_null` holds.
+    with `finite`. The column holds `FORMAT_MIN_DISTINCT` distinct values
+    or more, which the caller has asked.
     """
     value, count = frames.PLAIN, frames.COUNT
+    non_null = distinct.values
     total = len(non_null)
     # A format tolerates at most FORMAT_MAX_EXTRAS distinct misses -- none,
     # without `keep_values` -- so a probe of any thousand distinct values
@@ -85,46 +104,43 @@ def named_format(
         .alias(value)
         .to_frame()
     )
-    counts: pl.DataFrame | None = None
-    for name in FORMAT_ORDER:
-        fmt = _lookup_format(name)
-        if fmt.is_finite and not finite:
+    tried = [
+        name for name in FORMAT_ORDER if finite or not _lookup_format(name).is_finite
+    ]
+    missed = probe.select(
+        (~_lookup_format(name).check(frames.column(value)).fill_null(False))
+        .sum()
+        .alias(name)
+        for name in tried
+    ).row(0, named=True)
+    for name in tried:
+        misses = missed[name]
+        if misses > allowed_misses:
             continue
+        check = _lookup_format(name).check
         # What the format accepts, and what counts as evidence of it. They
         # differ for a hostname: a single word passes the check -- so a
         # column of first names would be hostnames -- and so does a decimal,
-        # `0.45` being host `0` in domain `45`. Evidence is a dotted value
-        # whose last label is not all digits, as no real hostname's is (RFC
-        # 1123). A value that passes is no stand-in, though: the format
-        # accepts it, and `extra_values` may hold only what it does not.
-        fits = fmt.check(frames.column(value)).fill_null(False)
+        # `0.45` being host `0` in domain `45`. Evidence is `_dotted`. A
+        # value that passes is no stand-in, though: the format accepts it,
+        # and `extra_values` may hold only what it does not.
+        fits = check(frames.column(value)).fill_null(False)
         evidence = fits
         if name == "hostname":
-            text = frames.column(value)
-            evidence = (
-                fits
-                & text.str.contains(".", literal=True)
-                & ~text.str.contains(r"\.[0-9]+$")
-            )
-        misses = probe.select((~fits).sum()).item()
-        if misses > allowed_misses:
-            continue
+            evidence = fits & _dotted(frames.column(value))
         if (
             misses == 0
             and name != "hostname"
-            and distinct >= FORMAT_MIN_DISTINCT
-            and non_null.alias(value).to_frame().select(fits.all()).item()
+            and frames.every(non_null, lambda v, check=check: check(v).fill_null(False))
         ):
             # Every value fits: the column is the format, with no stand-in,
             # which is what counting every distinct value would conclude.
             # One pass over the column, not a count of it. A hostname needs
             # evidence beyond fitting, so it is counted.
             return name, {}
-        if name == "hostname" and not _mostly_dotted(non_null, total):
+        if name == "hostname" and not _mostly_dotted(non_null):
             continue  # single words: evidence of no format, however many
-        if counts is None:
-            counts = frames.value_counts(non_null)
-        judged = counts.with_columns(
+        judged = distinct.counts.with_columns(
             fits.alias("__polspec_fits"), evidence.alias("__polspec_evidence")
         )
         passing = judged.filter(pl.col("__polspec_evidence"))
