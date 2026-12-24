@@ -23,10 +23,12 @@ from typing import TYPE_CHECKING, Any, Literal
 import polars as pl
 
 from polspec._frozen import FrozenDict
-from polspec.bound import Bound, coerce_bound
+from polspec._tablespec import validate_declaration
+from polspec._tablespec.basics import deduped, parse_rows
+from polspec._tablespec.order import parse_order
+from polspec._tablespec.uniqueness import parse_unique_together
+from polspec.bound import Bound
 from polspec.checks import Check
-from polspec.domain import Domain
-from polspec.dtypes import map_parts
 from polspec.errors import SpecError
 from polspec.expr import root_names
 from polspec.foreign_key import (
@@ -36,8 +38,7 @@ from polspec.foreign_key import (
     default_polymorphic_name,
 )
 from polspec.hierarchy import Hierarchy
-from polspec.pass_order import ordered_passes, passes_of, ranks_branches
-from polspec.spec import ColSpec, check_description, column_kind, is_dtype
+from polspec.spec import ColSpec, check_description, is_dtype
 
 if TYPE_CHECKING:
     from polspec.catspec import CatSpec
@@ -81,138 +82,6 @@ class ColumnNames:
         return type(self), (dict(self._names),)
 
 
-def _parse_rows(rows: Any) -> Bound[int] | None:
-    """`TableSpec.rows` as a `Bound`: whole, non-negative ends, at least one
-    of them saying something."""
-    if rows is None:
-        return None
-    if not isinstance(rows, (Bound, tuple, list)) or (
-        not isinstance(rows, Bound) and len(rows) != 2
-    ):
-        raise SpecError(f"TableSpec.rows must be a (min, max) pair, got {rows!r}")
-    bound = coerce_bound(rows)
-    assert bound is not None  # noqa: S101 - None returned above
-    for end in (bound.min, bound.max):
-        if end is None:
-            continue
-        if not isinstance(end, int) or isinstance(end, bool) or end < 0:
-            raise SpecError(
-                f"TableSpec.rows ends must be non-negative integers, got {rows!r}"
-            )
-    if bound.is_open_both:
-        raise SpecError(
-            "TableSpec.rows needs at least one end; leave it out for any number of rows"
-        )
-    return bound
-
-
-def parse_order(
-    order_by: Any, descending: Any
-) -> tuple[tuple[str, ...], tuple[bool, ...]]:
-    """`order_by` as a tuple of column names, and `descending` as one flag
-    per name: what `DataFrame.sort(by, descending=...)` takes, normalised.
-
-    A single name may be given bare, and `descending` as one bool for every
-    column. With no order, `descending` must not ask for one.
-    """
-    if order_by is None:
-        order_by = ()
-    if isinstance(order_by, str):
-        order_by = (order_by,)
-    if not isinstance(order_by, Sequence) or not all(
-        isinstance(name, str) for name in order_by
-    ):
-        raise SpecError(
-            f"order_by must be a column name or a sequence of them, got {order_by!r}"
-        )
-    names = tuple(order_by)
-    if (
-        isinstance(descending, Sequence)
-        and not isinstance(descending, str)
-        and not descending
-    ):
-        descending = False  # none given: ascending, every column
-    if isinstance(descending, bool):
-        flags = (descending,) * len(names)
-        if not names and descending:
-            raise SpecError("descending=True asks for an order, but order_by is empty")
-    elif isinstance(descending, Sequence) and all(
-        isinstance(flag, bool) for flag in descending
-    ):
-        flags = tuple(descending)
-        if len(flags) != len(names):
-            raise SpecError(
-                f"descending gives {len(flags)} flag(s) for the {len(names)} "
-                f"column(s) of order_by {list(names)}: give one per column, or "
-                "one bool for all of them"
-            )
-    else:
-        raise SpecError(
-            f"descending must be a bool or a sequence of bools, got {descending!r}"
-        )
-    return names, flags
-
-
-def parse_unique_together(val: Any) -> tuple[tuple[str, ...], ...]:
-    """Normalises the loose forms `__unique_together__` accepts.
-
-    A single group may be written as a list of names; several groups as a list
-    of lists; a lone string means a one-column group.
-    """
-    out: list[tuple[str, ...]] = []
-
-    def add(group: tuple[str, ...]) -> None:
-        if group and group not in out:
-            out.append(group)
-
-    if val is None:
-        return ()
-    if isinstance(val, str):
-        add((val,))
-    elif isinstance(val, Sequence):
-        if not val:
-            return ()
-        if all(isinstance(x, str) for x in val):
-            add(tuple(val))
-        else:
-            for item in val:
-                if isinstance(item, str):
-                    add((item,))
-                elif isinstance(item, Sequence):
-                    add(tuple(str(x) for x in item))
-                else:
-                    raise SpecError(
-                        "Elements of unique_together must be strings or sequences "
-                        f"of strings, got {type(item).__name__}"
-                    )
-    else:
-        raise SpecError(
-            "unique_together must be a sequence of column names or sequence of "
-            f"sequences, got {type(val).__name__}"
-        )
-    return tuple(out)
-
-
-def _dedupe[T](items: Sequence[T], kind: type[T], label: str) -> tuple[T, ...]:
-    out: list[T] = []
-    for item in items:
-        if not isinstance(item, kind):
-            raise SpecError(
-                f"Items in {label} must be {kind.__name__} instances, got "
-                f"{type(item).__name__}"
-            )
-        if item not in out:
-            out.append(item)
-    return tuple(out)
-
-
-def _fk_kind_bucket(kind: str) -> str:
-    # String/Enum/Categorical columns are all textual domains that can
-    # reasonably reference one another (a plain String key pointing at an
-    # Enum primary key), so they share one bucket.
-    return "string" if kind in ("string", "enum", "categorical") else kind
-
-
 # Methods 2.0 renamed, each old name answered with the new.
 RENAMED = {"tag": "tagged"}
 
@@ -244,53 +113,6 @@ SPEC_VERBS = frozenset(
         "validate",
     }
 )
-
-
-_FINITE_KINDS = ("bool", "enum", "categorical")
-_DRAWN_KINDS = ("int", "float", "temporal", "decimal")
-
-
-def why_not_drawn(spec: ColSpec) -> str | None:
-    """Why `order="drawn"` cannot draw `spec`'s column in order, or None if
-    it can: a column of numbers, dates or times, or of a finite set of
-    values -- a boolean, `choices`, an `Enum` or a `Categorical`."""
-    kind = column_kind(spec.dtype)
-    if kind in ("list", "struct", "map", "null"):
-        return f"a {spec.dtype} column has no order of its own to draw"
-    if spec.nan_probability:
-        return "it declares nan_probability, and NaNs sort apart from the values"
-    finite = spec.choices is not None or kind in _FINITE_KINDS
-    if spec.unique and (finite or kind not in _DRAWN_KINDS):
-        return (
-            "a unique column is drawn in order only as a number, a date or a "
-            "time, from its own slot of the range"
-        )
-    if not finite and kind in ("string", "binary"):
-        return "a free-text value's order is not its draw's: declare choices"
-    return None
-
-
-def why_order_not_drawn(spec: TableSpec) -> str | None:
-    """Why `order="drawn"` cannot give `spec`'s rows its `order_by`, or None
-    if it can -- whichever order `spec` itself declares."""
-    first = spec.order_by[0]
-    column = spec.columns[first]
-    reason = why_not_drawn(column)
-    if reason is not None:
-        return reason
-    if len(spec.order_by) > 1 and (not column.unique or column.nullable):
-        return (
-            f"rows that tie on it would have to be in order by "
-            f"{list(spec.order_by[1:])} too, and a drawn order holds only its "
-            "first column; declare it unique with no nulls, so no two rows "
-            "tie, or order by it alone"
-        )
-    writers = {c: p.label for p in passes_of(spec) for c in p.writes}
-    if first in writers:
-        return f"{writers[first]} writes it after the columns are drawn"
-    if any(first in group for group in spec.unique_together):
-        return "it is part of a composite unique key, whose members are drawn together"
-    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -411,7 +233,7 @@ class TableSpec:
                 f"TableSpec.name must be a non-empty string, got {self.name!r}"
             )
         check_description(self.description, "TableSpec")
-        object.__setattr__(self, "rows", _parse_rows(self.rows))
+        object.__setattr__(self, "rows", parse_rows(self.rows))
         if not isinstance(self.columns, Mapping):
             raise SpecError(
                 "TableSpec.columns must be a mapping of column name to ColSpec, "
@@ -440,9 +262,11 @@ class TableSpec:
                 )
             columns[key] = value
         object.__setattr__(self, "columns", FrozenDict(columns))
-        object.__setattr__(self, "checks", _dedupe(tuple(self.checks), Check, "checks"))
+        object.__setattr__(self, "checks", deduped(tuple(self.checks), Check, "checks"))
         object.__setattr__(
-            self, "unique_together", parse_unique_together(self.unique_together)
+            self,
+            "unique_together",
+            parse_unique_together(self.unique_together),
         )
         # A polymorphic key is declared beside the foreign keys, and held
         # apart from them: every reader of `foreign_keys` meets one kind.
@@ -454,7 +278,7 @@ class TableSpec:
         object.__setattr__(
             self,
             "foreign_keys",
-            _dedupe(
+            deduped(
                 tuple(k for k in declared if not isinstance(k, PolymorphicKey)),
                 ForeignKey,
                 "foreign_keys",
@@ -463,556 +287,19 @@ class TableSpec:
         object.__setattr__(
             self,
             "polymorphic_keys",
-            _dedupe(polymorphic, PolymorphicKey, "polymorphic_keys"),
+            deduped(polymorphic, PolymorphicKey, "polymorphic_keys"),
         )
         order_by, descending = parse_order(self.order_by, self.descending)
         object.__setattr__(self, "order_by", order_by)
         object.__setattr__(self, "descending", descending)
 
-        self._validate_seed_names()
-        self._validate_rules()
-        self._validate_derived()
-        self._validate_validators()
-        self._validate_unique_together()
-        self._validate_checks()
-        self._validate_foreign_keys()
-        self._validate_polymorphic_keys()
-        self._validate_hierarchy()
-        self._validate_order()
-        self._validate_pass_order()
-
-    # ------------------------------------------------------------------
-    # Declaration-time validation
-
-    def _validate_seed_names(self) -> None:
-        """Two columns seeded alike draw identical values -- a surprise, not
-        a feature (a rule is how one column copies another) -- so the name
-        each column is seeded from must be its own.
-        """
-        seeded_as: dict[str, str] = {}
-        for col_name, spec in self.columns.items():
-            key = spec.seed_name if spec.seed_name is not None else col_name
-            if (other := seeded_as.get(key)) is not None:
-                raise SpecError(
-                    f"Columns {other!r} and {col_name!r} would both be seeded as "
-                    f"{key!r} and draw identical values. Give one a different "
-                    "seed_name."
-                )
-            seeded_as[key] = col_name
-
-    # ------------------------------------------------------------------
-
-    def _validate_rules(self) -> None:
-        for col_name, spec in self.columns.items():
-            for rule in spec.rules:
-                for ref_col in sorted(root_names(rule.when)):
-                    if ref_col not in self.columns:
-                        raise SpecError(
-                            f"ColRule on column {col_name!r} references unknown "
-                            f"column {ref_col!r}"
-                        )
-
-    def _validate_derived(self) -> None:
-        """A derived column reads columns the spec declares, other than
-        itself; is nullable when one of them is, since its value is null
-        where theirs is; and is written by its expression alone -- not by a
-        foreign key, a composite key's repair or a hierarchy."""
-        keyed = {c for fk in self.foreign_keys for c in fk.columns}
-        grouped = {c for group in self.unique_together for c in group}
-        tree = set(self.hierarchy.columns) if self.hierarchy is not None else set()
-        for col_name, spec in self.columns.items():
-            if spec.derive is None:
-                continue
-            reads = root_names(spec.derive)
-            if col_name in reads:
-                raise SpecError(
-                    f"Column {col_name!r} is derived from itself: "
-                    f"derive={spec.derive!r}"
-                )
-            for ref_col in sorted(reads):
-                if ref_col not in self.columns:
-                    raise SpecError(
-                        f"Column {col_name!r} is derived from unknown column "
-                        f"{ref_col!r}: derive={spec.derive!r}"
-                    )
-            nullable_inputs = sorted(r for r in reads if self.columns[r].nullable)
-            if nullable_inputs and not spec.nullable:
-                raise SpecError(
-                    f"Column {col_name!r} is derived from nullable "
-                    f"{nullable_inputs}, so it is null where they are: declare "
-                    "it nullable=True"
-                )
-            for writers, what in (
-                (keyed, "a foreign key's column"),
-                (grouped, "part of a composite unique key"),
-                (tree, "a column of the hierarchy"),
-            ):
-                if col_name in writers:
-                    raise SpecError(
-                        f"Column {col_name!r} is derived and {what}, which would "
-                        "write it too. A derived column's values are its "
-                        "expression's alone."
-                    )
-
-    def _validate_validators(self) -> None:
-        for col_name, spec in self.columns.items():
-            for validator in spec.validators:
-                other_cols = set(validator.expr.meta.root_names()) - {col_name}
-                if other_cols:
-                    raise SpecError(
-                        f"ColSpec.validators on column {col_name!r} references "
-                        f"other column(s) {sorted(other_cols)}: {validator.expr!r}. "
-                        "A ColSpec validator may only reference its own column -- "
-                        "use FrameSpec.__checks__ for cross-column invariants."
-                    )
-
-    def _validate_unique_together(self) -> None:
-        for group in self.unique_together:
-            for col_name in group:
-                if col_name not in self.columns:
-                    raise SpecError(
-                        f"Composite unique key {group} references unknown column "
-                        f"{col_name!r}"
-                    )
-                # The repair that separates repeated combinations resamples
-                # these columns, which would overwrite whatever a rule put
-                # there; running it the other way round would let the rule
-                # reintroduce the repeats. Neither order works.
-                if self.columns[col_name].rules:
-                    raise SpecError(
-                        f"Column {col_name!r} carries rules and is part of the "
-                        f"composite unique key {list(group)}. A rule assigns "
-                        "values from a fixed set, which is how two rows end up "
-                        "sharing a combination; keep the rules, or the "
-                        "composite key, but not both on this column."
-                    )
-                # As `unique=True` refuses it: no NaN equals another, so a
-                # combination holding one is neither distinct nor repeated
-                # -- and the repair, hashing NaN as one value, drew them all
-                # away.
-                if self.columns[col_name].nan_probability:
-                    raise SpecError(
-                        f"Column {col_name!r} declares nan_probability and is "
-                        f"part of the composite unique key {list(group)}: no "
-                        "NaN equals another, so a key has nothing to say about "
-                        "one. Drop one or the other on this column."
-                    )
-
-    def _validate_order(self) -> None:
-        self._validate_order_columns()
-        if self.order not in ("sorted", "drawn"):
-            raise SpecError(f"order must be 'sorted' or 'drawn', got {self.order!r}")
-        if self.order == "drawn":
-            self._validate_drawn_order()
-
-    def _validate_drawn_order(self) -> None:
-        if not self.order_by:
-            raise SpecError(
-                "order='drawn' draws the first order_by column in order, and "
-                "order_by is empty"
-            )
-        reason = why_order_not_drawn(self)
-        if reason is not None:
-            raise SpecError(
-                f"order='drawn' cannot draw {self.order_by[0]!r} in order: "
-                f"{reason}. Declare order='sorted', the default, to sort the "
-                "rows instead."
-            )
-
-    def _validate_order_columns(self) -> None:
-        seen: set[str] = set()
-        for col_name in self.order_by:
-            if col_name not in self.columns:
-                raise SpecError(
-                    f"order_by {list(self.order_by)} references unknown column "
-                    f"{col_name!r}"
-                )
-            if col_name in seen:
-                raise SpecError(
-                    f"order_by {list(self.order_by)} names {col_name!r} twice"
-                )
-            seen.add(col_name)
-            dtype = self.columns[col_name].dtype
-            # Polars sorts nested values too, but by rules a spec should not
-            # promise and a reader would have to look up.
-            if dtype.is_nested() or map_parts(dtype) is not None:
-                raise SpecError(
-                    f"order_by names {col_name!r}, a {dtype} column: order by "
-                    "a column of single values"
-                )
-
-    def _validate_checks(self) -> None:
-        seen: dict[str, Check] = {}
-        for check in self.checks:
-            # A regex selector or `pl.all()` names no column here, and passes;
-            # a column the spec does not declare is a claim about nothing it
-            # can generate, and a column validation will not find.
-            unknown = sorted(set(check.expr.meta.root_names()) - set(self.columns))
-            if unknown:
-                raise SpecError(
-                    f"Check {check.name!r} on {self.name} references unknown "
-                    f"column(s) {unknown}. A check may only name columns the "
-                    "spec declares."
-                )
-            prior = seen.get(check.name)
-            if prior is not None:
-                raise SpecError(
-                    f"Duplicate Check name {check.name!r} on {self.name}: "
-                    f"{prior.expr!r} vs {check.expr!r}. Give each Check a "
-                    "distinct name, or reuse the exact same Check instance/"
-                    "definition to inherit it unchanged."
-                )
-            seen[check.name] = check
-
-    def _validate_foreign_keys(self) -> None:
-        seen: dict[str, ForeignKey] = {}
-        for fk in self.foreign_keys:
-            prior = seen.get(fk.name)
-            if prior is not None and prior != fk:
-                raise SpecError(
-                    f"Duplicate ForeignKey name {fk.name!r} on {self.name} "
-                    "points at two different targets/columns. Give each "
-                    "ForeignKey a distinct name."
-                )
-            seen[fk.name] = fk
-            self._validate_key(fk)
-
-    def _validate_key(self, fk: ForeignKey) -> None:
-        """One key's columns and its target's, when the target is known:
-        a `ForeignKey`, or a branch of a `PolymorphicKey`."""
-        for col in fk.columns:
-            if col not in self.columns:
-                raise SpecError(
-                    f"ForeignKey {fk.name!r} on {self.name!r} references "
-                    f"unknown local column {col!r}"
-                )
-
-        target = self._resolve_target(fk)
-        if target is None:
-            # A name with no spec behind it yet (a key read from a file).
-            # The registry resolves and checks it later.
-            return
-        target_name = "self" if fk.references == "self" else target.name
-        for ref_col in fk.ref_columns:
-            if ref_col not in target.columns:
-                raise SpecError(
-                    f"ForeignKey {fk.name!r} on {self.name!r} references "
-                    f"unknown column {ref_col!r} on {target_name!r}"
-                )
-        for col, ref_col in zip(fk.columns, fk.ref_columns, strict=True):
-            local_kind = _fk_kind_bucket(column_kind(self.columns[col].dtype))
-            ref_kind = _fk_kind_bucket(column_kind(target.columns[ref_col].dtype))
-            if local_kind != ref_kind:
-                raise SpecError(
-                    f"ForeignKey {fk.name!r} on {self.name!r}: column "
-                    f"{col!r} ({self.columns[col].dtype}) is not "
-                    f"dtype-compatible with referenced column {ref_col!r} "
-                    f"({target.columns[ref_col].dtype}) on {target_name!r}"
-                )
-            local_domain = Domain.of(self.columns[col])
-            conflict = local_domain.rejects(Domain.of(target.columns[ref_col]))
-            if conflict is not None:
-                raise SpecError(
-                    f"ForeignKey {fk.name!r} on {self.name!r}: column "
-                    f"{col!r} is declared {local_domain}, but the key fills "
-                    f"it with values from {ref_col!r} on {target_name!r}, "
-                    f"where {conflict}. A foreign key overwrites its column "
-                    "with the parent's values, so widen or drop this "
-                    "column's own bounds/choices, or narrow the parent's."
-                )
-            # NaN is not a value, so `Domain` says nothing of it; but a
-            # parent that holds NaN hands its NaN keys to the child, which
-            # then fails its own `nan` claim.
-            parent_nan = target.columns[ref_col].nan_probability
-            if parent_nan and not self.columns[col].nan_probability:
-                raise SpecError(
-                    f"ForeignKey {fk.name!r} on {self.name!r}: column "
-                    f"{col!r} declares no NaN, but the key fills it from "
-                    f"{ref_col!r} on {target_name!r}, which declares "
-                    f"nan_probability={parent_nan}. Declare nan_probability "
-                    "on this column too, or drop the parent's."
-                )
-
-    def _validate_polymorphic_keys(self) -> None:
-        """Each `PolymorphicKey`: its columns are the spec's, `on` holds a
-        finite set of values each with an entry and none without one, each
-        branch is a key `_validate_key` accepts, and nothing else writes
-        the key's column -- but the hierarchy, whose child column a key
-        keyed by its kind supplies (`_tree_key_problem`). A key drawing its
-        branches distinct (`ranks_branches`) writes `on` too, in exact
-        shares, so nothing else may write that."""
-        taken = {fk.name for fk in self.foreign_keys}
-        written = {c for fk in self.foreign_keys for c in fk.columns}
-        h = self.hierarchy
-        if h is not None:
-            written |= set(h.columns)
-        for key in self.polymorphic_keys:
-            label = f"PolymorphicKey {key.name!r} on {self.name}"
-            if key.name in taken:
-                raise SpecError(f"{label} has the name of another key on it.")
-            taken.add(key.name)
-            for column in (key.column, key.on):
-                if column not in self.columns:
-                    raise SpecError(f"{label} references unknown column {column!r}")
-            values = Domain.of(self.columns[key.on]).values
-            if values is None and self.columns[key.on].dtype == pl.Boolean:
-                values = (False, True)
-            if values is None:
-                raise SpecError(
-                    f"{label} names its branch by {key.on!r}, which has no finite "
-                    "set of values: declare its choices, or an Enum or Boolean "
-                    "dtype."
-                )
-            declared = list(values)
-            missing = [v for v in declared if v not in key.targets]
-            if missing:
-                raise SpecError(
-                    f"{label} has no entry for {missing}, value(s) {key.on!r} "
-                    "takes. Give each a target, or None for a table not "
-                    "modelled yet."
-                )
-            extra = [v for v in key.targets if v not in declared]
-            if extra:
-                raise SpecError(
-                    f"{label} has an entry for {extra}, which {key.on!r} never "
-                    f"takes: its values are {declared}."
-                )
-            column = self.columns[key.column]
-            in_tree = h is not None and key.column == h.child
-            problem = None
-            if in_tree:
-                problem = self._tree_key_problem(key, h)
-            elif key.column in written:
-                problem = "a foreign key or the hierarchy writes it"
-            elif column.rules:
-                problem = "it carries rules"
-            elif column.derive is not None:
-                problem = "it is derived"
-            if problem is not None:
-                raise SpecError(
-                    f"{label} keys {key.column!r}, but {problem}. Drop one of the two."
-                )
-            written.add(key.column)
-            if ranks_branches(self, key) and not in_tree:
-                on = self.columns[key.on]
-                problem = None
-                if key.on in written:
-                    problem = "a key or the hierarchy writes it"
-                elif on.rules:
-                    problem = "it carries rules"
-                elif on.derive is not None:
-                    problem = "it is derived"
-                elif on.unique:
-                    problem = "it is unique, and each value names many rows"
-                if problem is not None:
-                    held = (
-                        f"keys the unique column {key.column!r}"
-                        if column.unique
-                        else f"keys {key.column!r}, unique together with {key.on!r}"
-                    )
-                    undo = (
-                        f"{key.column!r}'s unique=True"
-                        if column.unique
-                        else "the __unique_together__ group"
-                    )
-                    raise SpecError(
-                        f"{label} {held}, so it writes {key.on!r} itself, in "
-                        f"exact shares of its weights -- but {problem}. Drop "
-                        f"one of the two, or {undo}."
-                    )
-                written.add(key.on)
-            for fk in key.branches.values():
-                self._validate_key(fk)
-
-    def _tree_key_problem(self, key: PolymorphicKey, h: Hierarchy) -> str | None:
-        """Why `key`, on the hierarchy's child column, cannot supply its
-        references, or None (2.3): its branch is the hierarchy's kind, the
-        layout is positional, no foreign key keys the child too, and the
-        internal kind's branch, if any, is the parent key's table."""
-        if h.kind is None or key.on != h.kind:
-            return (
-                f"{key.column!r} is the hierarchy's child column, which the "
-                "hierarchy writes, and a key there must take its branch from "
-                "the hierarchy's kind"
-                + ("" if h.kind is None else f", {h.kind!r}")
-                + f", not {key.on!r}"
-            )
-        if h.layout == "whole":
-            return (
-                "the hierarchy has layout='whole', 2.0's builder, which draws "
-                "its references from the column alone"
-            )
-        for fk in self.foreign_keys:
-            if key.column in fk.columns:
-                return f"ForeignKey {fk.name!r} keys it already"
-        internal = key.targets.get(h.internal)
-        for fk in self.foreign_keys:
-            if (
-                fk.columns == (h.parent,)
-                and internal is not None
-                and (fk.references, fk.ref_columns)
-                != (internal.references, internal.ref_columns)
-            ):
-                return (
-                    f"its {h.internal!r} branch is {internal.references}."
-                    f"{internal.ref_columns[0]}, and ForeignKey {fk.name!r} keys "
-                    f"the parent column to {fk.references}.{fk.ref_columns[0]}; "
-                    "a node with children is in both columns, so point them "
-                    "at the same column"
-                )
-        return None
-
-    def _validate_hierarchy(self) -> None:
-        """Rejects a hierarchy that cannot be built over these columns.
-
-        The pass overwrites both columns outright, so anything else that also
-        writes one of them has no order that leaves both satisfied -- the same
-        reason a composite key refuses to share a column with a rule.
-        """
-        h = self.hierarchy
-        if h is None:
-            return
-        if not isinstance(h, Hierarchy):
-            raise SpecError(
-                f"TableSpec.hierarchy must be a Hierarchy, got {type(h).__name__}"
-            )
-        named = (("child", h.child), ("parent", h.parent), ("kind", h.kind))
-        for label, name in named:
-            if name is not None and name not in self.columns:
-                raise SpecError(
-                    f"Hierarchy.{label} references unknown column {name!r} on "
-                    f"{self.name}"
-                )
-        child_kind = _fk_kind_bucket(column_kind(self.columns[h.child].dtype))
-        parent_kind = _fk_kind_bucket(column_kind(self.columns[h.parent].dtype))
-        if child_kind != parent_kind:
-            raise SpecError(
-                f"Hierarchy on {self.name!r}: {h.child!r} "
-                f"({self.columns[h.child].dtype}) and {h.parent!r} "
-                f"({self.columns[h.parent].dtype}) hold the same references and "
-                "must be dtype-compatible."
-            )
-        for name in h.columns:
-            if self.columns[name].rules:
-                raise SpecError(
-                    f"Column {name!r} carries rules and is part of the hierarchy "
-                    f"on {self.name}. The hierarchy pass rewrites both its "
-                    "columns from one pool of references, so a rule assigning "
-                    "values from a fixed set would break the links it just "
-                    "made. Keep the rules, or the hierarchy, but not both."
-                )
-        self._validate_hierarchy_keys(h)
-        if self.columns[h.parent].unique:
-            raise SpecError(
-                f"Hierarchy.parent {h.parent!r} on {self.name} is declared "
-                "unique=True, but a reference with more than one child appears "
-                "in the parent column once per child. Declare unique=True on "
-                f"the child column ({h.child!r}) instead, where it is true."
-            )
-        if h.kind is not None:
-            self._validate_hierarchy_kind(h)
-
-    def _validate_hierarchy_keys(self, h: Hierarchy) -> None:
-        """A foreign key on a link column supplies the hierarchy's references
-        (2.3): one column, into another table, one key a column -- and one
-        on each pointing at the same column, since a node with children is
-        in both. Nothing else may key a column the hierarchy writes."""
-        keyed: dict[str, ForeignKey] = {}
-        for fk in self.foreign_keys:
-            written = sorted(set(fk.columns).intersection(h.columns))
-            if not written:
-                continue
-            problem = None
-            if h.kind in fk.columns:
-                problem = f"{h.kind!r} is the kind column, which the hierarchy writes"
-            elif len(fk.columns) != 1:
-                problem = (
-                    "the key has more than one column, and a key supplying a "
-                    "hierarchy's references has one"
-                )
-            elif fk.references == "self":
-                problem = (
-                    "the key points at this spec's own rows, which the "
-                    "hierarchy already links, child to parent"
-                )
-            elif h.layout == "whole":
-                problem = (
-                    "the hierarchy has layout='whole', 2.0's builder, which "
-                    "draws its references from the column alone"
-                )
-            elif written[0] in keyed:
-                problem = f"ForeignKey {keyed[written[0]].name!r} keys it already"
-            if problem is not None:
-                raise SpecError(
-                    f"ForeignKey {fk.name!r} on {self.name} keys hierarchy "
-                    f"column(s) {written}, but {problem}. Drop the key, or the "
-                    "hierarchy."
-                )
-            keyed[written[0]] = fk
-        child, parent = keyed.get(h.child), keyed.get(h.parent)
-        if (
-            child is not None
-            and parent is not None
-            and (child.references, child.ref_columns)
-            != (parent.references, parent.ref_columns)
-        ):
-            raise SpecError(
-                f"The hierarchy on {self.name} is keyed to two tables: "
-                f"{h.child!r} to {child.references}.{child.ref_columns[0]} "
-                f"and {h.parent!r} to {parent.references}."
-                f"{parent.ref_columns[0]}. A node with children is in both "
-                "columns, so its reference must satisfy both keys: point "
-                "them at the same column, or key the parent alone."
-            )
-
-    def _validate_hierarchy_kind(self, h: Hierarchy) -> None:
-        """The kind column holds a finite set of values, `internal` among
-        them, and repeats: the hierarchy writes each child's kind from it."""
-        spec = self.columns[str(h.kind)]
-        values = Domain.of(spec).values
-        if values is None:
-            raise SpecError(
-                f"Hierarchy.kind {h.kind!r} on {self.name} has no finite set of "
-                "values to write: declare its choices, or an Enum dtype."
-            )
-        if h.internal not in values:
-            raise SpecError(
-                f"Hierarchy.internal {h.internal!r} is not one of kind column "
-                f"{h.kind!r}'s values on {self.name}: {list(values)}"
-            )
-        if spec.unique:
-            raise SpecError(
-                f"Hierarchy.kind {h.kind!r} on {self.name} is declared "
-                "unique=True, but every child with children takes the same "
-                f"kind, {h.internal!r}."
-            )
-
-    def _validate_pass_order(self) -> None:
-        """Rejects rules and keys whose passes cannot be run in any order.
-
-        Generation applies each pass to the frame the ones before it
-        produced, so a pass reading a column another rewrites has to run
-        after it. Two that each read what the other writes have no such
-        order, and whichever ran second would leave the first one's rows
-        failing their own validation.
-        """
-        ordered_passes(self)
+        validate_declaration(self)
 
     @property
     def declared_keys(self) -> tuple[ForeignKey | PolymorphicKey, ...]:
         """Every key as `__foreign_keys__` declares them: the foreign keys,
         then the polymorphic keys. *Added in 2.3.*"""
         return (*self.foreign_keys, *self.polymorphic_keys)
-
-    def _resolve_target(self, fk: ForeignKey) -> TableSpec | None:
-        """The spec a foreign key points at.
-
-        This spec for `"self"`, the bound target when the key was declared
-        against a spec object, `None` for a bare name nothing has resolved.
-        """
-        if fk.references == "self":
-            return self
-        return fk.target
 
     # ------------------------------------------------------------------
     # Introspection

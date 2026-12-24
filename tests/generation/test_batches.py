@@ -9,6 +9,7 @@ import polars as pl
 import pytest
 from polspec import (
     Bound,
+    Check,
     ColRule,
     ColSpec,
     ForeignKey,
@@ -464,3 +465,57 @@ def test_a_scan_and_a_sink_hold_the_whole_frames_unique_values(tmp_path):
     path = tmp_path / "k.parquet"
     sink_parquet(spec, path, 30, batch_size=10, seed=1)
     assert pl.read_parquet(path).equals(whole)
+
+
+@pytest.mark.parametrize("verb", ["generate", "generate_batches", "scan"])
+def test_every_verb_collects_a_lazy_parent_once(verb):
+    """However many keys read it, windows read them and rounds a check takes,
+    and only for the columns the keys name; a table no key names is not
+    collected at all."""
+    parent = TableSpec(
+        "Parent",
+        {
+            "id": ColSpec(pl.Int64, bounds=(1, 1_000), unique=True),
+            "code": ColSpec(pl.Int64, bounds=(1, 50)),
+            "note": ColSpec(pl.String),
+        },
+    )
+    spec = TableSpec(
+        "Child",
+        {
+            "parent_id": ColSpec(pl.Int64),
+            "code": ColSpec(pl.Int64),
+            "x": ColSpec(pl.Float64, bounds=(0, 1)),
+        },
+        foreign_keys=[
+            ForeignKey("parent_id", references=parent, ref_columns="id"),
+            ForeignKey("code", references=parent, ref_columns="code"),
+        ],
+        checks=[Check(pl.col("x") > 0.5, name="upper_half")],
+    )
+    frame = generate(parent, 200, seed=1)
+    seen: list[str] = []
+
+    def lazy(name: str) -> pl.LazyFrame:
+        def source(columns, predicate, n_rows, batch_size):
+            seen.append(name)
+            assert columns is not None
+            assert "note" not in columns
+            yield frame.select(columns)
+
+        return pl.io.plugins.register_io_source(source, schema=frame.schema)
+
+    references = {parent: lazy("Parent"), "Unrelated": lazy("Unrelated")}
+    if verb == "generate":
+        out = generate(spec, 500, seed=2, references=references)
+    elif verb == "generate_batches":
+        batches = generate_batches(
+            spec, 500, batch_size=60, seed=2, references=references
+        )
+        out = pl.concat(list(batches))
+    else:
+        out = scan(spec, 500, seed=2, batch_size=60, references=references).collect()
+
+    assert out.height == 500
+    assert seen == ["Parent"]
+    assert out["parent_id"].is_in(frame["id"].implode()).all()

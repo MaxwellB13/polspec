@@ -159,6 +159,7 @@ name = "A declaration is data: no verb, file format or engine behind it"
 type = "forbidden"
 source_modules = [
     "polspec._colspec",
+    "polspec._tablespec",
     "polspec.bound",
     "polspec.checks",
     "polspec.domain",

@@ -364,7 +364,9 @@ def apply_hierarchy(
     edges = edges.with_columns(
         pl.int_range(0, pl.len(), dtype=pl.UInt32).alias("__before")
     ).sample(n=edges.height, shuffle=True, seed=shuffle_seed)
-    on_loop = edges["__before"].is_in(pl.Series(sorted(on_loops), dtype=pl.UInt32))
+    on_loop = edges["__before"].is_in(
+        pl.Series(sorted(on_loops), dtype=pl.UInt32).implode()
+    )
     edges = edges.drop("__before")
 
     if self_references:
@@ -643,7 +645,9 @@ def _damage_for(
     rows = pl.int_range(0, self_references + len(on_loops), dtype=pl.UInt64, eager=True)
     if on_loops:
         slots = permuted_at(n, layout.rows_key, rows)
-        rows = rows.filter(~slots.is_in(pl.Series(sorted(on_loops), dtype=pl.UInt64)))
+        rows = rows.filter(
+            ~slots.is_in(pl.Series(sorted(on_loops), dtype=pl.UInt64).implode())
+        )
     return edits, frozenset(rows.head(self_references).to_list())
 
 
@@ -694,7 +698,7 @@ def _leaf_references(
     ranks = on_leaf - (ends_s - pl.Series(counts, dtype=pl.UInt64)).gather(bucket)
     out = pl.repeat(None, on_leaf.len(), dtype=dtype, eager=True)
     keyed = [at for at, i in enumerate(others) if kinds[i] in branch_keys]
-    loose = ~bucket.is_in(pl.Series(keyed, dtype=bucket.dtype))
+    loose = ~bucket.is_in(pl.Series(keyed, dtype=bucket.dtype).implode())
     if loose.any():
         drawn = _references(child, pool, pool_seed, on_leaf.filter(loose) + base, size)
         out = out.scatter(loose.arg_true(), drawn.cast(dtype))
@@ -812,13 +816,13 @@ def apply_windowed_hierarchy(
         )
         if edits:
             keys = pl.Series(list(edits), dtype=pl.UInt64)
-            hit = slots.is_in(keys)
+            hit = slots.is_in(keys.implode())
             if hit.any():
                 values = pl.Series(list(edits.values()), dtype=pl.UInt64)
                 repointed = slots.filter(hit).replace_strict(keys, values)
                 parents = parents.scatter(hit.arg_true(), repointed)
         if pointed:
-            hit = rows.is_in(pl.Series(sorted(pointed), dtype=pl.UInt64))
+            hit = rows.is_in(pl.Series(sorted(pointed), dtype=pl.UInt64).implode())
             if hit.any():
                 parents = parents.scatter(hit.arg_true(), children.filter(hit))
         indices = pl.concat([children, parents])

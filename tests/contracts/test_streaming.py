@@ -29,6 +29,8 @@ from polspec import (
     ColRule,
     ColSpec,
     ForeignKey,
+    Hierarchy,
+    PolymorphicKey,
     TableSpec,
     col,
     generate,
@@ -410,3 +412,92 @@ def test_a_list_of_categories_arriving_beside_a_null_column_validates():
     )
     assert not inspect(spec, frame)
     validate(spec, frame)
+
+
+# A cartesian stream opens with the coverage set and is padded window by
+# window. What spans the frame -- a hierarchy, a key drawn distinct, a key
+# into the spec's own rows -- is laid out over all of it, not over the first
+# batch and then again over the rest.
+_BOOKS = TableSpec("Books", {"id": ColSpec(pl.Int64, bounds=(1, 9_999), unique=True)})
+_FILMS = TableSpec(
+    "Films", {"id": ColSpec(pl.Int64, bounds=(10_000, 19_999), unique=True)}
+)
+_SHELVES = {
+    _BOOKS: generate(_BOOKS, 1_000, seed=1),
+    _FILMS: generate(_FILMS, 1_000, seed=2),
+}
+_SPANNING = {
+    "hierarchy": TableSpec(
+        "Parts",
+        {
+            "part": ColSpec(pl.Int64, bounds=(1, 10**6)),
+            "whole": ColSpec(pl.Int64, bounds=(1, 10**6), nullable=True),
+            "state": ColSpec(pl.Enum(["new", "used"])),
+        },
+        hierarchy=Hierarchy(child="part", parent="whole", max_depth=4),
+    ),
+    "unique_polymorphic_key": TableSpec(
+        "Stock",
+        {
+            "kind": ColSpec(pl.Enum(["book", "film"])),
+            "item": ColSpec(pl.Int64, unique=True),
+            "state": ColSpec(pl.Enum(["new", "used"])),
+        },
+        foreign_keys=[
+            PolymorphicKey(
+                "item",
+                on="kind",
+                targets={"book": (_BOOKS, "id"), "film": (_FILMS, "id")},
+            )
+        ],
+    ),
+    "self_key": TableSpec(
+        "Staff",
+        {
+            "id": ColSpec(pl.Int64, unique=True),
+            "manager": ColSpec(pl.Int64, nullable=True),
+            "state": ColSpec(pl.Enum(["new", "used"])),
+        },
+        foreign_keys=[ForeignKey("manager", references="self", ref_columns="id")],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(_SPANNING))
+def test_a_cartesian_stream_validates_where_a_claim_spans_the_frame(name):
+    spec = _SPANNING[name]
+    parts = list(
+        generate_batches(
+            spec,
+            ROWS,
+            batch_size=BATCH,
+            seed=SEED,
+            references=_SHELVES,
+            method="cartesian",
+        )
+    )
+    assert len(parts) > 2
+    assert not inspect(spec, pl.concat(parts), references=_SHELVES)
+
+
+@pytest.mark.parametrize("name", list(_SPANNING))
+def test_a_cartesian_frame_larger_than_asked_for_validates(name):
+    """Two rows asked for, and a coverage set that needs more: what spans
+    the frame is laid out over the rows there are."""
+    spec = _SPANNING[name]
+    frame = generate(spec, 2, seed=SEED, references=_SHELVES, method="cartesian")
+    assert frame.height > 2
+    assert not inspect(spec, frame, references=_SHELVES)
+
+
+@pytest.mark.parametrize("name", list(_SPANNING))
+def test_a_cartesian_scans_head_is_the_head_of_the_whole_scan(name):
+    lazy = scan(
+        _SPANNING[name],
+        ROWS,
+        seed=SEED,
+        batch_size=BATCH,
+        references=_SHELVES,
+        method="cartesian",
+    )
+    assert lazy.head(5).collect().equals(lazy.collect().head(5))

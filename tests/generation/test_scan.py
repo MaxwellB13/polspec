@@ -22,7 +22,9 @@ from polspec import (
     Hierarchy,
     Registry,
     SpecError,
+    TableSpec,
     col,
+    generate,
     scan,
 )
 
@@ -135,6 +137,16 @@ def test_head_generates_only_the_rows_asked_for():
     spec = Source.spec.with_columns({"tight": _TIGHT})
     out = scan(spec, 50_000_000, seed=SEED).head(3).collect()
     assert out.height == 3
+
+
+def test_a_head_draws_an_open_key_from_the_whole_frames_range():
+    """A unique `Int64` with no bounds is given room for the rows of the
+    frame once its default range is too small -- the frame's, not those of
+    the head."""
+    spec = TableSpec("Wide", {"id": ColSpec(pl.Int64, unique=True)})
+    rows = 2_500_000
+    whole = generate(spec, rows, seed=SEED)
+    assert scan(spec, rows, seed=SEED).head(5).collect().equals(whole.head(5))
 
 
 def test_a_column_projected_away_is_not_generated():

@@ -28,9 +28,25 @@ page promises; before 1.0, a minor version could break any of them.
 - **A hierarchy's findings name the same samples every run.** Which five
   references a cycle or depth finding showed varied between runs on one
   frame; they are now the first in the frame's order.
+- **A `method="cartesian"` frame streamed in batches keeps the claims that
+  span it.** `generate_batches()`, `scan()` and the sinks laid out a
+  `Hierarchy` and a unique `PolymorphicKey` over the first batch and then
+  again over the rest, and drew a key into the spec's own rows from rows the
+  frame did not hold, so past one batch the output failed its own
+  validation. They are laid out over the whole frame now, and so is
+  `generate()`'s where the coverage set is larger than `n`. These frames
+  change for a given seed; no others do.
+- **A scan's `head` is the head of the whole scan in two cases where it was
+  not:** a unique 64-bit integer column with no bounds, in a scan of more
+  than two million rows, and `method="cartesian"`.
+- Generating a hierarchy no longer calls Polars in a way 2.1 deprecates.
 
 ### Performance
 
+- **A `LazyFrame` in `references=` is collected once a call**, by every
+  verb, and only for the columns the keys name. `generate()` collected it
+  for each kind of key, and again for each read a kept check took; every
+  verb collected tables no key names.
 - **`validate()` and `inspect()` are about 1.5 to 3 times faster on a frame in
   memory.** The claims that judge a row alone -- formats, patterns, bounds,
   choices, rules, derived columns -- are asked of slices of the frame at

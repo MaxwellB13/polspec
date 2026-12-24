@@ -43,6 +43,7 @@ from polspec._ffi import (
     drawn_indices,
     drawn_int_slots,
 )
+from polspec._tablespec.order import why_not_drawn
 from polspec.errors import GenerationError
 from polspec.generation.engine import (
     as_decimal,
@@ -51,7 +52,7 @@ from polspec.generation.engine import (
 )
 from polspec.generation.seeds import pass_seed
 from polspec.spec import ColSpec, column_kind
-from polspec.tablespec import why_not_drawn
+from polspec.tablespec import TableSpec
 
 # How many values a column's table holds: 512 KiB of 8-byte values, drawn
 # and sorted in about a millisecond, and fine enough that a drawn column's
@@ -178,3 +179,8 @@ def _from_physical(physical: pl.Series, spec: ColSpec) -> pl.Series:
         stored = pl.Series([], dtype=dtype).to_physical().dtype
         return physical.cast(stored).cast(dtype)
     return physical.cast(dtype)
+
+
+def drawn_column(spec: TableSpec) -> str | None:
+    """The column a drawn order draws in order, or None."""
+    return spec.order_by[0] if spec.order == "drawn" else None

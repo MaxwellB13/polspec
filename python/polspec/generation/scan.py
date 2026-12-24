@@ -41,13 +41,13 @@ from polspec.generation.keeping import (
     check_columns,
     resolve_checks,
 )
+from polspec.generation.pins import Pins, checked_pins
 from polspec.generation.pipeline import (
     batch_stream,
     check_counts,
     check_drawn_order,
     check_faults,
     check_method,
-    checked_pins,
     requires_whole_frame,
 )
 from polspec.pass_order import passes_of
@@ -146,10 +146,8 @@ def scan(
     check_method(method)
     # Checked against the whole spec, now: a pin on a column the plan never
     # reads is still a pin that has to make sense.
-    pins = checked_pins(spec, fixed, n, method) if fixed else None
-    keeping = resolve_checks(
-        spec, checks, method, sequence_pins=pins is not None and pins.has_sequences
-    )
+    pins = checked_pins(spec, fixed, n, method) if fixed else Pins()
+    keeping = resolve_checks(spec, checks, method, sequence_pins=pins.has_sequences)
     # Which rows a check keeps depends on every column it reads, so those
     # are generated whatever the plan asks for.
     kept_by = check_columns(spec) if keeping else frozenset()
@@ -182,7 +180,7 @@ def scan(
             method=method,
             seed=seed,
             references=references,
-            pins=pins.restricted(source.columns) if pins is not None else None,
+            pins=pins.restricted(source.columns),
             checks=keeping,
             strict=checks is True,
             cycles=cycles,
