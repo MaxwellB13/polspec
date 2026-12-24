@@ -205,8 +205,14 @@ def validate_choices_against_domain(spec: colspec_module.ColSpec) -> None:
 
     A rule's choices are checked here too: a value a rule could assign but
     the column could never hold is a contradiction worth catching at
-    declaration time rather than at generation.
+    declaration time rather than at generation. A rule's `None` writes a
+    null, which no domain of values has a say in: only `nullable` does.
     """
+    if not spec.nullable and any(None in rule.choices for rule in spec.rules):
+        raise SpecError(
+            "ColRule.choices holds None, which writes a null, but the column "
+            "is not nullable. Declare nullable=True, or leave None out."
+        )
     if isinstance(spec.value_dtype, pl.Enum):
         categories = set(spec.value_dtype.categories.to_list())
         reject_choices(
@@ -216,6 +222,12 @@ def validate_choices_against_domain(spec: colspec_module.ColSpec) -> None:
         )
 
     if spec.bounds is not None:
+        if spec.choices is not None and None in spec.choices:
+            raise SpecError(
+                "ColSpec.choices holds None, which is no value within bounds "
+                f"{spec.bounds}. For nulls, declare nullable=True and a "
+                "null_probability."
+            )
         low, high = spec.bounds.min, spec.bounds.max
 
         def outside(value: Any) -> bool:
@@ -229,12 +241,13 @@ def validate_choices_against_domain(spec: colspec_module.ColSpec) -> None:
 
 
 def reject_choices(spec: colspec_module.ColSpec, offends, complaint: str) -> None:
-    """Raises if any of this column's or its rules' choices `offends`."""
+    """Raises if any of this column's or its rules' choices `offends`. A
+    rule's `None` is a null rather than a value, so it is not asked."""
     if spec.choices is not None:
         offending = [c for c in spec.choices if offends(c)]
         if offending:
             raise SpecError(f"ColSpec.choices {offending} {complaint}")
     for rule in spec.rules:
-        offending = [c for c in rule.choices if offends(c)]
+        offending = [c for c in rule.choices if c is not None and offends(c)]
         if offending:
             raise SpecError(f"ColRule.choices {offending} {complaint}")

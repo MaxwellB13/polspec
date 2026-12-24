@@ -254,9 +254,10 @@ Worth being direct about, in the same spirit as the
   set of known-important cases; for search and shrinking, hand
   [`strategy`](../how-to/testing.md#many-frames-property-tests-with-strategy)
   to Hypothesis.
-- **Not everything that validates generates.** `__checks__` and
-  `ColSpec.validators` are validated but not generated, by design — see
-  [Known limitations](limitations.md).
+- **Checks are kept by filtering, not drawn.** `__checks__` and
+  `ColSpec.validators` hold arbitrary expressions, so generation keeps them
+  by keeping the rows that pass. One that rejects nearly every row defeats
+  that — see [Known limitations](limitations.md).
 
 ## Where it fits
 

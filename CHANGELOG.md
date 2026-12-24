@@ -9,6 +9,22 @@ page promises; before 1.0, a minor version could break any of them.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A rule can make any column null.** `ColRule(when=..., choices=[None])`
+  raised a bare `TypeError` on a column with `bounds`, and an `Enum` refused
+  `None` as a missing category. Both now generate and validate, as an
+  unbounded column's already did. See
+  [Conditional values](https://maxwellb13.github.io/polspec/how-to/constraints/).
+- **`drift()` holds such a column to no null rate.** It reported
+  `null_rate_moved` on the spec's own output, where the rule had written the
+  nulls.
+- **A rule choosing `None` on a non-nullable column is refused** where it is
+  declared. It was accepted, and generated a frame that failed its own
+  validation.
+- `None` among a bounded column's own `choices` is a `SpecError` naming
+  `null_probability`, not a `TypeError`.
+
 ## [2.3.0] - 2026-12-01
 
 **A hierarchy over other tables.** A link table is usually an edge list
