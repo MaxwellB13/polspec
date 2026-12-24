@@ -92,7 +92,7 @@ Since 2.0, one release has fixed output that broke its own spec:
 
 | Release | What a seed produced differently |
 |:--|:--|
-| 2.4.0 | A `method="cartesian"` frame streamed in more than one batch, or whose coverage set is larger than the rows asked for, where its spec has a `Hierarchy`, a unique `PolymorphicKey` or a foreign key into its own rows; and the `head` of a scan that was not the whole scan's |
+| 2.4.0 | A `method="cartesian"` frame streamed in more than one batch, or whose coverage set is larger than the rows asked for, where its spec has a `Hierarchy`, a unique `PolymorphicKey` or a foreign key into its own rows; and the `head` of a scan that was not the whole scan's; and, where a `PolymorphicKey`'s kind and column are unique together, the rows of a kind with no table |
 
 What 1.4 added is held to the promise from 1.4 on: a column generated from
 its pattern, a unique one, a derived column, and the `uuid7`, `ulid`,

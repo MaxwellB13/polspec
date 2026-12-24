@@ -22,6 +22,9 @@ from polspec import (
     SpecError,
     TableSpec,
     col,
+    generate,
+    generate_batches,
+    validate,
 )
 
 SEED = 11
@@ -326,6 +329,77 @@ def test_a_key_unique_with_its_kind_needs_enough_of_each(sides):
         match=r"needs 1,050 distinct Left keys for side='left', and Left offers 1,000",
     ):
         Pair.generate(1_500, seed=SEED, references=sides)
+
+
+def _known_by_side(ref: ColSpec, right=None) -> TableSpec:
+    return TableSpec(
+        "Known",
+        {"side": Pair.side, "ref": ref},
+        foreign_keys=[
+            PolymorphicKey(
+                "ref", on="side", targets={"left": (Left, "id"), "right": right}
+            )
+        ],
+        unique_together=[("side", "ref")],
+    )
+
+
+@pytest.mark.parametrize("right", [None, (Right, "id")], ids=["no_table", "not_given"])
+def test_a_branch_with_no_table_is_distinct_with_its_kind_too(sides, right):
+    """Its rows take distinct values of the column's own declaration: here
+    420 of them, which drawn freely from 1,500 would repeat."""
+    spec = _known_by_side(ColSpec(pl.Int64, bounds=(0, 1_499), nullable=True), right)
+    given = {"Left": sides["Left"]}
+    frame = generate(spec, 1_400, seed=SEED, references=given)
+    keyed = frame.drop_nulls("ref")
+    assert keyed.select("side", "ref").is_unique().all()
+    assert frame["ref"].null_count() > 0
+    streamed = generate_batches(
+        spec, 1_400, batch_size=333, seed=SEED, references=given
+    )
+    assert pl.concat(list(streamed)).equals(frame)
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        ColSpec(pl.Int64),
+        ColSpec(pl.String),
+        ColSpec(pl.String, choices={"x": 0.98, "y": 0.01, "z": 0.01}),
+        ColSpec(pl.String, format="iso_country", extra_values={"ZZ": 0.5}),
+        ColSpec(pl.Date),
+    ],
+    ids=["int", "text", "weighted_choices", "extras", "date"],
+)
+def test_a_branch_with_no_table_is_distinct_whatever_the_column(ref):
+    spec = TableSpec(
+        "Bare",
+        {"side": ColSpec(pl.Enum(["left", "right"])), "ref": ref},
+        foreign_keys=[
+            PolymorphicKey("ref", on="side", targets={"left": None, "right": None})
+        ],
+        unique_together=[("side", "ref")],
+    )
+    rows = 6 if ref.choices else 300
+    frame = generate(spec, rows, seed=SEED)
+    assert frame.select("side", "ref").is_unique().all()
+    validate(spec, frame)
+
+
+def test_a_branch_with_no_table_needs_a_column_with_enough_values(sides):
+    spec = _known_by_side(ColSpec(pl.Int64, bounds=(0, 999), nullable=False))
+    given = {"Left": sides["Left"]}
+    assert generate(spec, 1_000, seed=SEED, references=given).height == 1_000
+    narrow = TableSpec(
+        "Narrow",
+        {"side": Pair.side, "ref": ColSpec(pl.Int64, bounds=(0, 9))},
+        foreign_keys=[
+            PolymorphicKey("ref", on="side", targets={"left": None, "right": None})
+        ],
+        unique_together=[("side", "ref")],
+    )
+    with pytest.raises(GenerationError, match=r"'left' .*its 70 rows take distinct"):
+        generate(narrow, 100, seed=SEED)
 
 
 def test_a_wider_composite_key_beside_a_polymorphic_key_is_repaired(sides):
