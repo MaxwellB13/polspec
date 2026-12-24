@@ -35,13 +35,25 @@ class Constraint:
 
     Subclasses supply the mask, the wording and the details; the aliases
     tying the two halves together stay private to the instance.
+
+    `rowwise` says the mask judges each row by that row alone, so it can be
+    asked of the frame a slice at a time. `suspect` is a cheaper question
+    than the mask, true wherever the mask holds of any row: it may be true
+    of a frame that passes, never false of one that does not.
     """
 
     key: str
     mask: pl.Expr
     sample_expr: pl.Expr | None = None
     unique_samples: bool = True
+    rowwise: bool = False
+    suspect: pl.Expr | None = None
     code: FindingCode
+
+    def suspected(self) -> pl.Expr:
+        """Whether any row may break the claim: one value for the frame, or
+        for a slice of it when `rowwise`."""
+        return self.mask.any() if self.suspect is None else self.suspect
 
     def _alias(self, suffix: str) -> str:
         return f"__val__{self.key}__{suffix}"
@@ -204,6 +216,19 @@ def as_strings(values: Sequence[Any], dtype: pl.DataType) -> list[str]:
         return typed_values(values, dtype).cast(pl.String).to_list()
     except Exception:  # noqa: BLE001 - values the dtype cannot hold fall back to str()
         return [str(v) for v in values]
+
+
+def repeated(columns: Sequence[pl.Expr]) -> pl.Expr:
+    """Whether `columns`' values may repeat together, on the rows where none
+    is null: a `suspect` for a uniqueness claim. Equal rows have equal
+    hashes, so a repeat always shows; two rows that only share a hash show
+    too, and the mask then says they are not one."""
+    hashed = columns[0].hash(0)
+    present = columns[0].is_not_null()
+    for seed, column in enumerate(columns[1:], 1):
+        hashed = hashed ^ column.hash(seed)
+        present = present & column.is_not_null()
+    return hashed.filter(present).n_unique() < present.sum()
 
 
 def struct_of(names: Sequence[str]) -> pl.Expr | None:

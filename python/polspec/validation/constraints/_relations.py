@@ -19,7 +19,11 @@ if TYPE_CHECKING:
     from polspec.foreign_key import ForeignKey, PolymorphicKey
     from polspec.hierarchy import Hierarchy
 
-from polspec.validation.constraints._base import MAX_SAMPLES, Constraint
+from polspec.validation.constraints._base import (
+    MAX_SAMPLES,
+    Constraint,
+    repeated,
+)
 
 # ---------------------------------------------------------------------------
 # Foreign keys -- each needs its own join, so they cannot share the pass above
@@ -298,6 +302,7 @@ def hierarchy_constraints(
         _SingleParent(
             key=f"{hierarchy.child}__single_parent",
             mask=column.is_not_null() & column.is_duplicated(),
+            suspect=repeated([column]),
             sample_expr=column,
             column=hierarchy.child,
         )
@@ -422,7 +427,9 @@ def hierarchy_findings(
         offenders = values.to_list()
         mask = frames.column(child).is_in(offenders)
         count = int(lf.select(mask.sum()).collect(**collect_kwargs).item())
-        samples = offenders[:MAX_SAMPLES]
+        # The first in the frame's order, so a report reads the same each run.
+        named = edges["node"].filter(edges["node"].is_in(values.implode()))
+        samples = named.unique(maintain_order=True).head(MAX_SAMPLES).to_list()
         findings.append(
             Finding(
                 code=code,  # type: ignore[arg-type]

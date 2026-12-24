@@ -47,6 +47,7 @@ from polspec.validation.constraints import (
     hierarchy_findings,
     is_dtype_compatible,
 )
+from polspec.validation.measuring import aggregated_findings
 from polspec.validation.report import (
     FINDING_COLUMN,
     Finding,
@@ -387,7 +388,8 @@ def inspect(
         "engine": "streaming" if opts.streaming else "in-memory"
     }
 
-    lf, unparsed = _prepared(to_lazy(df), columns, opts, collect_kwargs)
+    given = to_lazy(df)
+    lf, unparsed = _prepared(given, columns, opts, collect_kwargs)
     df_schema = lf.collect_schema()
 
     findings = _structural_findings(columns, df_schema.names(), opts)
@@ -396,7 +398,12 @@ def inspect(
     if opts.schema_only:
         # The schema says everything above; the rest needs the rows.
         return _report(spec, lf, findings, opts, references)
-    aggregated, rows = _aggregated_findings(lf, constraints, collect_kwargs)
+    # A frame in memory is asked slice by slice, unless streaming: one still
+    # to be read, or read as text and filled, is asked in one pass.
+    in_memory = lf is given and isinstance(df, pl.DataFrame) and not opts.streaming
+    aggregated, rows = aggregated_findings(
+        df if in_memory else lf, constraints, collect_kwargs
+    )
     findings.extend(aggregated)
     findings.extend(
         _cross_frame_findings(
@@ -462,7 +469,40 @@ def _structural_findings(
     return findings
 
 
+# The claims of the specs validated last, by spec, schema and options: a test
+# suite validates small frames against a few specs many times, and building
+# the same expressions again is most of what each takes. Keyed by the spec
+# object, which each entry keeps alive so its id stays its own: specs that
+# compare equal can still word a finding differently (`1` and `1.0`).
+_PLANS: dict[Any, tuple[TableSpec, list[Constraint]]] = {}
+_PLANS_KEPT = 64
+
+
 def _planned(
+    spec: TableSpec,
+    df_schema: pl.Schema,
+    opts: ValidationOptions,
+    unparsed: Mapping[str, pl.Series],
+) -> tuple[list[Finding], list[Constraint]]:
+    """`_plan`, remembered while no column has a `dtype` finding."""
+    # `tolerate` is asked of the findings, and may not hash.
+    key = (
+        id(spec),
+        tuple(df_schema.items()),
+        dataclasses.replace(opts, tolerate=None),
+    )
+    known = _PLANS.get(key)
+    if known is not None:
+        return [], known[1]
+    findings, constraints = _plan(spec, df_schema, opts, unparsed)
+    if not findings:
+        if len(_PLANS) >= _PLANS_KEPT:
+            _PLANS.clear()
+        _PLANS[key] = (spec, constraints)
+    return findings, constraints
+
+
+def _plan(
     spec: TableSpec,
     df_schema: pl.Schema,
     opts: ValidationOptions,
@@ -519,23 +559,6 @@ def _planned(
         )
     )
     return findings, constraints
-
-
-_ROWS = "__polspec_rows"
-
-
-def _aggregated_findings(
-    lf: pl.LazyFrame, constraints: Sequence[Constraint], collect_kwargs: dict[str, Any]
-) -> tuple[list[Finding], int | None]:
-    """The constraints' findings, from one aggregation over the frame, and
-    the frame's row count, which the same aggregation counts."""
-    if not constraints:
-        return [], None
-    aggregations = [expr for c in constraints for expr in c.aggregations()]
-    aggregations.append(pl.len().alias(_ROWS))
-    stats = lf.select(aggregations).collect(**collect_kwargs).to_dict(as_series=False)
-    found = [f for f in (c.failure(stats) for c in constraints) if f is not None]
-    return found, int(stats[_ROWS][0])
 
 
 def _with_shares(

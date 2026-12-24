@@ -29,6 +29,7 @@ from polspec.validation.constraints._base import Constraint, as_strings
 class _RuleHolds(Constraint):
     column: str
     rule: ColRule
+    rowwise: bool = True
     code: FindingCode = "rule"
 
     def involved(self) -> tuple[str, ...]:

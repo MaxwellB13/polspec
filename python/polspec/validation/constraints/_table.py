@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 from polspec import frames
 from polspec.checks import failure_mask
-from polspec.validation.constraints._base import Constraint, struct_of
+from polspec.validation.constraints._base import Constraint, repeated, struct_of
 from polspec.validation.report import Finding, FindingCode
 
 
@@ -88,6 +88,9 @@ class _RowCount(Constraint):
     mask: pl.Expr = field(default_factory=lambda: pl.lit(False))
     code: FindingCode = "row_count"
 
+    def suspected(self) -> pl.Expr:
+        return pl.lit(True)  # the count says, and costs nothing
+
     def aggregations(self) -> list[pl.Expr]:
         return [pl.len().alias(self._alias("cnt"))]
 
@@ -153,6 +156,7 @@ def frame_constraints(
             _CompositeUnique(
                 key=f"composite_{index}",
                 mask=all_present & key_struct.is_duplicated(),
+                suspect=repeated(frames.columns(columns)),
                 sample_expr=key_struct,
                 columns=columns,
             )
@@ -172,6 +176,7 @@ def frame_constraints(
                 mask=failure_mask(check),
                 sample_expr=struct_of(involved),
                 check=check,
+                rowwise=check.pred is not None,
             )
         )
     return constraints

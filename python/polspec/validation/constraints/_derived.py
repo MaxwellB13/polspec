@@ -32,6 +32,7 @@ RELATIVE_TOLERANCE = 1e-9
 class _Derived(Constraint):
     column: str
     derive: Pred
+    rowwise: bool = True
     code: FindingCode = "derived"
 
     def involved(self) -> tuple[str, ...]:
@@ -58,25 +59,15 @@ def derived_constraint(
     column = frames.column(name)
     expected = derived_values(spec)
     if actual_dtype.is_float() or spec.dtype.is_float():
-        # NaN and infinity first: a tolerance relative to either is no
-        # tolerance (`inf <= inf` holds), so each matches only itself.
-        either_nan = column.is_nan() | expected.is_nan()
-        either_infinite = column.is_infinite() | expected.is_infinite()
-        close = (column - expected).abs() <= RELATIVE_TOLERANCE * pl.max_horizontal(
-            column.abs(), expected.abs()
+        # Equal, a NaN to a NaN and a null to a null; or else near. A
+        # tolerance relative to a NaN or an infinity is no tolerance
+        # (`inf <= inf` holds), so a distance that is not finite is far.
+        distance = (column - expected).abs()
+        near = distance.is_finite() & (
+            distance
+            <= RELATIVE_TOLERANCE * pl.max_horizontal(column.abs(), expected.abs())
         )
-        agrees = (
-            pl.when(either_nan)
-            .then(column.is_nan() & expected.is_nan())
-            .when(either_infinite)
-            .then(column == expected)
-            .otherwise((column == expected) | close)
-        )
-        matches = (
-            pl.when(column.is_null() | expected.is_null())
-            .then(column.is_null() & expected.is_null())
-            .otherwise(agrees)
-        )
+        matches = column.eq_missing(expected) | near
     else:
         matches = column.eq_missing(expected)
     return [
