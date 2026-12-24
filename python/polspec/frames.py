@@ -27,6 +27,7 @@ __all__ = [
     "every",
     "fresh",
     "is_pattern",
+    "pieces",
     "plain",
     "to_eager",
     "to_lazy",
@@ -81,10 +82,18 @@ def value_counts(series: pl.Series) -> pl.DataFrame:
     return series.alias(PLAIN).value_counts(name=COUNT)
 
 
-# Values below which `every` asks its question in one piece, and the most
-# pieces it asks in: past sixteen, more threads read no faster.
+# The fewest rows worth a slice of their own, and the most slices made:
+# past sixteen, more threads read no faster.
 _SLICE_MIN = 16_384
 _SLICES = 16
+
+
+def pieces(size: int) -> list[tuple[int, int]]:
+    """`size` rows as slices, each an offset and a length, to be read at
+    once: one slice for a frame too small to gain, or on one thread."""
+    count = max(1, min(_SLICES, pl.thread_pool_size(), size // _SLICE_MIN))
+    step = -(-size // count)
+    return [(i * step, step) for i in range(count)]
 
 
 def every(values: pl.Series, holds: Callable[[pl.Expr], pl.Expr]) -> bool:
@@ -93,15 +102,12 @@ def every(values: pl.Series, holds: Callable[[pl.Expr], pl.Expr]) -> bool:
 
     Polars runs one expression over one column on one thread, so a pattern
     over a long column is asked of slices of it, which run at once."""
-    size = len(values)
-    pieces = max(1, min(_SLICES, pl.thread_pool_size(), size // _SLICE_MIN))
-    step = -(-size // pieces)
     answers = (
         values.alias(PLAIN)
         .to_frame()
         .select(
-            holds(pl.col(PLAIN).slice(i * step, step)).all().alias(str(i))
-            for i in range(pieces)
+            holds(pl.col(PLAIN).slice(offset, length)).all().alias(str(i))
+            for i, (offset, length) in enumerate(pieces(len(values)))
         )
     )
     return all(answers.row(0))

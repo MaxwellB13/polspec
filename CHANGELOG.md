@@ -25,8 +25,19 @@ page promises; before 1.0, a minor version could break any of them.
 - `None` among a bounded column's own `choices` is a `SpecError` naming
   `null_probability`, not a `TypeError`.
 
+- **A hierarchy's findings name the same samples every run.** Which five
+  references a cycle or depth finding showed varied between runs on one
+  frame; they are now the first in the frame's order.
+
 ### Performance
 
+- **`validate()` and `inspect()` are about 1.5 to 3 times faster on a frame in
+  memory.** The claims that judge a row alone -- formats, patterns, bounds,
+  choices, rules, derived columns -- are asked of slices of the frame at
+  once, uniqueness is asked of hashes, and rows are counted and sampled only
+  for a claim that may be broken. The expressions a spec implies are built
+  once, not on every call. Findings are the same. A `LazyFrame` is still
+  read in one pass.
 - **`profile()` reads text two to seven times faster**, and every other verb
   that profiles -- `synthesize`, `profile_all`, `polspec schema infer` --
   with it. A text column is stripped and parsed only once its first values

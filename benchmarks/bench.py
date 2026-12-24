@@ -618,6 +618,33 @@ class OneEnumOnly(FrameSpec):
     country = ColSpec(pl.Enum(["UK", "US", "DE"]))
 
 
+def _validate_mixed(n: int) -> None:
+    Mixed11.validate(_frame_of(Mixed11, n))
+
+
+@functools.cache
+def _spoilt(n: int) -> pl.DataFrame:
+    """A `Mixed11` frame one claim in three fails, a row in a thousand."""
+    return _frame_of(Mixed11, n).with_columns(
+        pl.when(pl.int_range(pl.len()) % 1_000 == 0)
+        .then(None)
+        .otherwise(pl.col(name))
+        .alias(name)
+        for name in ("id", "qty", "email")
+    )
+
+
+def _inspect_failing(n: int) -> None:
+    polspec.inspect(Mixed11, _spoilt(n))
+
+
+def _validate_small(n: int) -> None:
+    """`n` validations of a hundred rows: a test suite's use of it."""
+    frame = _frame_of(Mixed11, 100)
+    for _ in range(n):
+        Mixed11.validate(frame)
+
+
 def _profile_mixed(n: int) -> None:
     polspec.profile(_frame_of(Mixed11, n))
 
@@ -856,6 +883,9 @@ CASES: tuple[Case, ...] = (
     Case("list_string", "regression", (1_000_000,), _polspec(OneListString)),
     Case("decimal", "regression", (1_000_000,), _polspec(OneDecimal)),
     Case("validate_enum", "regression", (1_000_000,), _validate_enum),
+    Case("validate_mixed11", "regression", (1_000_000,), _validate_mixed),
+    Case("inspect_failing", "regression", (1_000_000,), _inspect_failing),
+    Case("validate_small", "regression", (100,), _validate_small),
     Case("profile_mixed11", "regression", (1_000_000,), _profile_mixed),
     Case("profile_uuid", "regression", (1_000_000,), _profile_uuid),
     Case("profile_low_text", "regression", (1_000_000,), _profile_of(LowText)),

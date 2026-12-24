@@ -41,6 +41,7 @@ from polspec.spec import element_of, entries_of, field_of
 from polspec.validation.constraints._base import (
     Constraint,
     as_strings,
+    repeated,
 )
 from polspec.validation.constraints._derived import derived_constraint
 from polspec.validation.constraints._rules import rule_constraints
@@ -57,6 +58,7 @@ class _ColumnConstraint(Constraint):
 
     column: str
     where: str = ""
+    rowwise: bool = True
 
     def __post_init__(self) -> None:
         if not self.where:
@@ -252,6 +254,7 @@ class _Pattern(_ColumnConstraint):
 @dataclass(kw_only=True)
 class _ColumnValidator(_ColumnConstraint):
     validator: Check
+    rowwise: bool = False  # it may hold any expression
     code: FindingCode = "validator"
 
     def details(self, stats: dict[str, list]) -> dict[str, Any]:
@@ -269,6 +272,7 @@ class _ColumnValidator(_ColumnConstraint):
 
 @dataclass(kw_only=True)
 class _UniqueValues(_ColumnConstraint):
+    rowwise: bool = False
     code: FindingCode = "unique"
 
     def message(self, count: int, samples: list, stats: dict[str, list]) -> str:
@@ -347,6 +351,7 @@ def column_constraints(
                 sample_expr=column,
                 column=name,
                 validator=validator,
+                rowwise=validator.pred is not None,
             )
             for index, validator in enumerate(spec.validators)
         )
@@ -356,6 +361,7 @@ def column_constraints(
             _UniqueValues(
                 key=f"{name}__unique",
                 mask=column.is_not_null() & column.is_duplicated(),
+                suspect=repeated([column]),
                 sample_expr=column,
                 column=name,
             )
