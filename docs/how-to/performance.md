@@ -1,26 +1,27 @@
 # Performance
 
 polspec is fast by default: columns are filled in Rust, in parallel, and
-validation is one Polars query. A few choices still decide whether a job
+validation is a query or two in Polars. A few choices still decide whether a job
 takes milliseconds or minutes, and whether it fits in memory. This page
 gathers them, with what each costs.
 
 The numbers are medians on an Intel 13900K with 64 GB of DDR5, Polars 2.1,
-polspec 2.0, for a million rows unless a row says otherwise. Yours will
-differ; the ratios matter more than the absolute times.
+polspec 2.4, for a million rows unless a row says otherwise, all measured
+on 2026-12-24. Yours will differ, and so does one machine from day to day:
+the ratios matter more than the absolute times.
 `benchmarks/bench.py` measures every case below.
 
 ## Generating
 
 | A million rows of | Time |
 |:--|--:|
-| a four-column frame (string, enum, int, float) | 7 ms |
-| the same, 20 million rows | 109 ms |
-| an eleven-column frame of every kind a real table has | 40 ms |
-| one `unique` integer key | 2 ms |
-| one column with rules | 15 ms |
-| a composite unique key (`__unique_together__`) | 23 ms |
-| a hierarchy | 28 ms |
+| a four-column frame (string, enum, int, float) | 11 ms |
+| the same, 20 million rows | 146 ms |
+| an eleven-column frame of every kind a real table has | 59 ms |
+| one `unique` integer key | 3 ms |
+| one column with rules | 37 ms |
+| a composite unique key (`__unique_together__`) | 41 ms |
+| a hierarchy | 36 ms |
 
 Plain columns cost almost nothing; the claims that relate rows to other
 rows cost most. A composite key whose members all have a finite or
@@ -28,8 +29,7 @@ bounded space — the one above — is drawn as one permutation of their
 combinations, at 143 MB for a million rows. One with a float or free-text
 member is resampled until its combinations are distinct instead, and holds
 several copies of the frame while it does, so it is the claim to leave out
-of a spec that does not need it. *2.0: 1.7 took 95 ms and 850 MB for the
-key above.*
+of a spec that does not need it.
 
 ### Memory: generate, batches, scan or a sink
 
@@ -38,11 +38,11 @@ frame above peaks near 1 GB. For more than fits, stream it:
 
 | A million rows | Holds | Four columns | Eleven columns |
 |:--|:--|--:|--:|
-| `generate(n)` | the whole frame | 7 ms | 40 ms |
-| `generate_batches(n, batch_size=10_000)` | one batch | 7 ms | |
-| `generate_batches(n, batch_size=1_000)` | one batch | 12 ms | |
-| `scan(n)`, collected | what the plan asks for | | 68 ms |
-| `sink_parquet(path, n)`, written | one batch | 25 ms | |
+| `generate(n)` | the whole frame | 11 ms | 59 ms |
+| `generate_batches(n, batch_size=10_000)` | one batch | 12 ms | |
+| `generate_batches(n, batch_size=1_000)` | one batch | 23 ms | |
+| `scan(n)`, collected | what the plan asks for | | 99 ms |
+| `sink_parquet(path, n)`, written | one batch | 38 ms | |
 
 A small batch costs little: the columns are drawn many batches at a time
 and sliced. `scan()` generates only the columns and rows a plan
@@ -62,9 +62,9 @@ with how many rows the checks reject. Checks are kept by default since
 
 | A million rows of the eleven columns | Time |
 |:--|--:|
-| `generate(n, checks=False)` | 40 ms |
-| a check rejecting 10% of rows | 71 ms |
-| a check rejecting 50% of rows | 125 ms |
+| `generate(n, checks=False)` | 59 ms |
+| a check rejecting 10% of rows | 112 ms |
+| a check rejecting 50% of rows | 177 ms |
 
 A check most rows pass is cheap to keep; for one that rejects most of
 them, narrow the columns it reads — bounds, choices, a rule — so fewer
@@ -73,14 +73,16 @@ rows fail. See
 
 ## Validating
 
-Every claim on every column is compiled into one Polars aggregation, so a
-frame is read once however many claims there are:
+A frame in memory is first asked which claims are in doubt, a slice of rows
+on each thread, and only those are then counted and sampled. A `LazyFrame`
+is asked everything in one Polars aggregation, so it is read once however
+many claims there are:
 
 | A million rows | Time |
 |:--|--:|
-| the eleven-column frame, validated | 41 ms |
-| the same, as a `LazyFrame` validated and collected | 35 ms |
-| one bounded column | 1.7 ms |
+| the eleven-column frame, validated | 29 ms |
+| the same, as a `LazyFrame` validated and collected | 61 ms |
+| one bounded column | 3.4 ms |
 
 A `LazyFrame` is validated by running its query, and collecting what
 `validate()` hands back runs it again; `report.failing_rows()` and
@@ -102,20 +104,21 @@ larger than memory. See
 ## Profiling
 
 Profiling reads every value of every column: the eleven-column frame
-takes 180 ms at a million rows. `sample=` profiles a random sample instead,
+takes 76 ms at a million rows. `sample=` profiles a random sample instead,
 seeded so it is the same every run:
 
 | A million rows of the eleven columns | Time |
 |:--|--:|
-| `profile(frame)` | 180 ms |
-| `profile(frame, sample=100_000)` | 55 ms |
+| `profile(frame)` | 76 ms |
+| `profile(frame, sample=100_000)` | 70 ms |
 
-A sample sees most of what the whole column holds, and misses its rare
+At a million rows a sample saves little; it is for frames much larger than
+that. It sees most of what the whole column holds, and misses its rare
 values and extremes: bounds come from the sample, so a few real values may
 fall outside them. Profile the whole frame for a contract, and a sample to
-get started on a large one. Columns are profiled in parallel from 50,000
+get started on a very large one. Columns are profiled in parallel from 50,000
 rows. `parse_text=True` reads text as numbers and dates first: a frame
-whose numbers and dates arrive as text takes about three times as long
+whose numbers and dates arrive as text takes about four times as long
 to profile as the same frame typed.
 
 ## Importing

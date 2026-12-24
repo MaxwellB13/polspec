@@ -83,8 +83,8 @@ Column 'tier': found 2 invalid value(s) not in allowed choices/categories ['free
 
 !!! tip "One pass, not one per column"
 
-    Every check across every column is compiled into a single Polars
-    aggregation and evaluated in one scan. Validating a wide table costs about
+    Every check across every column is asked together, in as few Polars
+    queries as it takes. Validating a wide table costs about
     the same as validating a narrow one.
 
 ## Handle data that nearly fits

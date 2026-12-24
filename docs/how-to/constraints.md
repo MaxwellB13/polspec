@@ -684,7 +684,9 @@ Two things the key does not change:
 - **Rows it does not key.** In a unique column, the rows of a `None` branch,
   or of a table not given, keep the column's own draw. That draw can collide
   with a table's keys. Declare the column so it cannot, for example with a
-  pattern or range of its own.
+  pattern or range of its own. Where the kind and key are unique together
+  instead, those rows take distinct values of the column's declaration, so
+  the pair holds for every kind. *Since 2.4.*
 - **The column's declaration.** A `pattern` or `string_length` on the key
   column applies to every row, keys from the tables included. Declare one
   that all the tables' keys match.

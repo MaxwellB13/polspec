@@ -9,6 +9,17 @@ page promises; before 1.0, a minor version could break any of them.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-24
+
+**Faster, and right in more corners.** Validating a frame in memory takes a
+third to two thirds of the time it did and profiling text a fraction, and
+2.4 fixes the frames that broke their own spec: rules that write nulls,
+cartesian frames streamed in batches, and a key unique together with its
+kind. Nothing is added to the API, and the spec-file format stays at
+version 4. A seed's output moves only for the frames named below, which
+[Stability](https://maxwellb13.github.io/polspec/explanation/stability/)
+lists too.
+
 ### Fixed
 
 - **A rule can make any column null.** `ColRule(when=..., choices=[None])`
@@ -24,7 +35,6 @@ page promises; before 1.0, a minor version could break any of them.
   validation.
 - `None` among a bounded column's own `choices` is a `SpecError` naming
   `null_probability`, not a `TypeError`.
-
 - **A hierarchy's findings name the same samples every run.** Which five
   references a cycle or depth finding showed varied between runs on one
   frame; they are now the first in the frame's order.
@@ -39,6 +49,12 @@ page promises; before 1.0, a minor version could break any of them.
 - **A scan's `head` is the head of the whole scan in two cases where it was
   not:** a unique 64-bit integer column with no bounds, in a scan of more
   than two million rows, and `method="cartesian"`.
+- **A `PolymorphicKey` unique together with its kind is distinct for a kind
+  with no table.** The rows of a `None` branch, or of a table not given, kept
+  the column's own draw, which could repeat a `(kind, key)` pair the spec
+  declares unique: about one row in a hundred at 100,000 rows. They take
+  distinct values of the column's declaration now, and a column with too few
+  is refused by name. Those rows change for a given seed.
 - Generating a hierarchy no longer calls Polars in a way 2.1 deprecates.
 
 ### Performance
@@ -3953,7 +3969,8 @@ First tagged release.
 - CLI: `polspec schema infer`, `polspec schema new`, `polspec test`.
 - Documentation site, comparison guide, and release automation.
 
-[Unreleased]: https://github.com/MaxwellB13/polspec/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/MaxwellB13/polspec/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/MaxwellB13/polspec/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/MaxwellB13/polspec/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/MaxwellB13/polspec/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/MaxwellB13/polspec/compare/v2.0.0...v2.1.0

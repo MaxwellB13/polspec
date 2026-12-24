@@ -27,8 +27,8 @@ class Orders(FrameSpec):
                        nullable=True, null_probability=0.05)
     email    = ColSpec(pl.String, format="email")
 
-orders = Orders.generate(1_000_000, seed=42)   # a million rows in ~8 ms
-Orders.validate(orders)                        # ~26 ms; raises on any breach
+orders = Orders.generate(1_000_000, seed=42)   # a million rows in ~15 ms
+Orders.validate(orders)                        # ~11 ms; raises on any breach
 ```
 
 ```text

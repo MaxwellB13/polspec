@@ -33,7 +33,12 @@ from polspec._ffi import (
 )
 from polspec._ffi import generate_dataframe as _generate_dataframe
 from polspec.errors import GenerationError
-from polspec.generation.engine import domain_of, generate_random, unique_at
+from polspec.generation.engine import (
+    distinct_pool,
+    domain_of,
+    generate_random,
+    unique_at,
+)
 from polspec.generation.seeds import pass_seed
 from polspec.hierarchy import Hierarchy
 
@@ -410,23 +415,6 @@ def apply_hierarchy(
 # - a reference's value is the child column's unique draw at its index.
 
 
-def _windowed_pool_spec(spec: ColSpec) -> ColSpec:
-    """The child column as its references are drawn: `_reference_pool`'s
-    spec, and no NaN either, since each reference is read at its index."""
-    return dataclasses.replace(
-        spec,
-        unique=True,
-        nullable=False,
-        null_probability=0.0,
-        nan_probability=0.0,
-        _weights=None,
-        distribution=None,
-        distribution_params=None,
-        rules=(),
-        validators=(),
-    )
-
-
 @dataclasses.dataclass(frozen=True)
 class Supplied:
     """A foreign key supplying a hierarchy's references: its name, for an
@@ -769,7 +757,7 @@ def apply_windowed_hierarchy(
     child, parent = hierarchy.child, hierarchy.parent
     positional = keyed or hierarchy.positional
     layout = _Layout(hierarchy, n, seed, positional=positional)
-    pool = _windowed_pool_spec(columns[child])
+    pool = distinct_pool(columns[child])
     pool_seed = pass_seed(seed, "pool")
     plan = (
         None

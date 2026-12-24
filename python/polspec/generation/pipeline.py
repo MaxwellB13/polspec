@@ -21,10 +21,11 @@ import polars as pl
 
 from polspec import frames
 from polspec._tablespec.order import why_order_not_drawn
-from polspec.constants import DEFAULT_WIDE_INT_BOUND, LARGE_FRAME_BYTES
+from polspec.constants import LARGE_FRAME_BYTES
 from polspec.errors import GenerationError, SpecError
 from polspec.foreign_key import key_branches
 from polspec.frames import Method, References
+from polspec.generation.engine import with_room
 from polspec.generation.keeping import (
     KEY_ROOM,
     kept_or_warned,
@@ -120,10 +121,6 @@ def check_drawn_order(spec: TableSpec, method: str) -> None:
         )
 
 
-# The integer dtypes whose undeclared range is the default, not the dtype's.
-_WIDE_INTS = (pl.Int64, pl.UInt64, pl.Int128, pl.UInt128)
-
-
 def room_for_open_keys(spec: TableSpec, n: int) -> TableSpec:
     """`spec` with each unique 64- or 128-bit integer column that declares no
     bounds given room for `n` distinct values.
@@ -137,18 +134,9 @@ def room_for_open_keys(spec: TableSpec, n: int) -> TableSpec:
     """
     widened: dict[str, ColSpec] = {}
     for name, column in spec.columns.items():
-        if (
-            not column.unique
-            or column.bounds is not None
-            or column.choices is not None
-            or column.format is not None
-            or column.dtype not in _WIDE_INTS
-        ):
-            continue
-        low = 0 if column.dtype.is_unsigned_integer() else -DEFAULT_WIDE_INT_BOUND
-        if DEFAULT_WIDE_INT_BOUND - low + 1 >= n:
-            continue
-        widened[name] = dataclasses.replace(column, bounds=(low, low + n - 1))
+        roomed = with_room(column, n) if column.unique else column
+        if roomed is not column:
+            widened[name] = roomed
     return spec.with_columns(widened) if widened else spec
 
 

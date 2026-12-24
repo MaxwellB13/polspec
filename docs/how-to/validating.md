@@ -53,8 +53,7 @@ collect it once and validate the `DataFrame`.
 
 ## Collecting every problem at once
 
-All checks across all columns are compiled into one Polars aggregation and
-evaluated in a single scan. Every breach is gathered before anything is raised:
+All checks across all columns are asked together, not one pass each. Every breach is gathered before anything is raised:
 
 ```python
 from polspec import ValidationError

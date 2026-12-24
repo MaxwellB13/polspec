@@ -628,6 +628,46 @@ def generate_random(
     return frame
 
 
+# The integer dtypes whose undeclared range is the default, not the dtype's.
+_WIDE_INTS = (pl.Int64, pl.UInt64, pl.Int128, pl.UInt128)
+
+
+def with_room(spec: ColSpec, n: int) -> ColSpec:
+    """`spec`, a column drawn distinct, with a range that holds `n` values:
+    itself, unless it is a 64- or 128-bit integer with no bounds and the
+    default range is too small."""
+    if (
+        spec.bounds is not None
+        or spec.choices is not None
+        or spec.format is not None
+        or spec.dtype not in _WIDE_INTS
+    ):
+        return spec
+    low = 0 if spec.dtype.is_unsigned_integer() else -DEFAULT_WIDE_INT_BOUND
+    if DEFAULT_WIDE_INT_BOUND - low + 1 >= n:
+        return spec
+    return dataclasses.replace(spec, bounds=(low, low + n - 1))
+
+
+def distinct_pool(spec: ColSpec) -> ColSpec:
+    """`spec` as distinct values are read from it, one at a position
+    (`unique_at`): with no nulls or NaNs, since each is read where it is
+    asked for, and nothing that biases the draw."""
+    return dataclasses.replace(
+        spec,
+        unique=True,
+        nullable=False,
+        null_probability=0.0,
+        nan_probability=0.0,
+        _weights=None,
+        distribution=None,
+        distribution_params=None,
+        extra_values=None,
+        rules=(),
+        validators=(),
+    )
+
+
 def readable_at(spec: ColSpec) -> bool:
     """Whether `unique_at` can read `spec`'s column at given rows: a unique
     scalar column with no nulls, no NaNs and no format extras, whose value at

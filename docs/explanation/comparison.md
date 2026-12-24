@@ -17,14 +17,14 @@ hand back a usable frame," not raw loop speed in isolation.
 
 | n_rows     | polspec (Rust) |     NumPy |    Python |
 |-----------:|---------------:|----------:|----------:|
-|      1,000 |        0.0002s |   0.0007s |   0.0014s |
-|     10,000 |        0.0003s |   0.0046s |   0.0140s |
-|    100,000 |        0.0012s |   0.0477s |   0.1450s |
-|  1,000,000 |        0.0066s |   0.4809s |   1.8849s |
-|  5,000,000 |        0.0255s |   4.1031s |   skipped |
-| 20,000,000 |        0.1078s |  16.4049s |   skipped |
+|      1,000 |        0.0004s |   0.0007s |   0.0024s |
+|     10,000 |        0.0005s |   0.0049s |   0.0236s |
+|    100,000 |        0.0020s |   0.0485s |   0.2565s |
+|  1,000,000 |        0.0098s |   0.8566s |   2.5687s |
+|  5,000,000 |        0.0404s |   4.2161s |   skipped |
+| 20,000,000 |        0.1287s |  17.6314s |   skipped |
 
-Measured 2026-11-24 with polspec 2.0 and Polars 2.1 on an
+Measured 2026-12-24 with polspec 2.4 and Polars 2.1 on an
 Intel 13900K with 64GB DDR5; yours will differ, and
 the shape matters more than the absolute numbers. Three things worth reading
 off it:
@@ -32,8 +32,8 @@ off it:
 - **The gap widens with size, not just the ratio.** At 1,000 rows all three
   are fast enough that the difference doesn't matter to a test suite. At
   20,000,000, pure Python is impractical (skipped past a 5-second cutoff at
-  a much smaller size) and NumPy's 1–2 million rows/second becomes a real wait
-  in a CI loop, while polspec is still around a tenth of a second.
+  a much smaller size) and NumPy's million or so rows a second becomes a real wait
+  in a CI loop, while polspec takes an eighth of a second.
 - **NumPy's implementation is the hard-won version.** Its string column uses
   a fixed-width byte-array trick because NumPy has no efficient way to
   vectorize *ragged* per-row lengths — the other two implementations generate
@@ -68,8 +68,8 @@ uv run --group bench python benchmarks/bench.py check    # after it
 
 ### Validation
 
-[Validation](../how-to/validating.md) compiles every check across every
-column into one Polars aggregation. `benchmarks/validation.py` validates the
+[Validation](../how-to/validating.md) asks every check of every column in
+as few Polars queries as it can. `benchmarks/validation.py` validates the
 same two valid frames with polspec, dataframely and pandera: orders, and the
 customers they belong to, one for every ten orders. The claims are the same
 for each tool: a unique id, a key into the customers (their own id unique),
@@ -93,21 +93,19 @@ warm up.
 
 | Orders      | polspec eager | polspec lazy | dataframely eager | dataframely lazy | pandera eager | pandera lazy |
 |------------:|--------------:|-------------:|------------------:|-----------------:|--------------:|-------------:|
-|   1,000,000 |       0.0358s |      0.0288s |           0.0566s |          0.0944s |       0.0925s |      0.0950s |
-|  10,000,000 |       0.6999s |      0.7312s |           1.0671s |          2.0710s |       0.7995s |      0.7259s |
+|   1,000,000 |       0.0190s |      0.0529s |           0.0937s |          0.1534s |       0.0841s |      0.0792s |
+|  10,000,000 |       0.1179s |      0.7066s |           1.0754s |          1.9535s |       0.8254s |      0.8240s |
 
-Measured 2026-11-24 with polspec 2.0, Polars 2.1.0,
+Measured 2026-12-24 with polspec 2.4, Polars 2.1.0,
 dataframely 3.1.2 and pandera 0.36.0, on the same machine as above. All
-three tools hand the work to Polars, so the gap is narrow, and it is the
-gap between one aggregation and several passes, not between Rust and
-Python. At a million orders polspec is 1.6 to 3.3 times as fast. At ten
-million, dataframely takes 1.5 to 3 times as long, and pandera on Polars 2
-is level with polspec: across runs its time ranged from 0.39 to 0.80
-seconds, against polspec's 0.70 to 0.73. polspec 1.7 measures the same
-here today, on Polars 1.44 or 2.1, so the 10-million row moved with the
-machine and Polars, not with polspec 2.0; 1.6's table showed 0.35 seconds.
-A different frame — more columns, more patterns, failures to report — will
-move it. Rerun it:
+three tools hand the work to Polars, so the gap is in what each asks of it.
+On a frame in memory polspec first asks which claims are in doubt, a slice
+of rows on each thread, and counts only those: 4 to 5 times as fast as
+the others at a million valid orders, and 7 to 9 times at ten million. A
+lazy frame is read in one pass, and there the gap is narrower: 1.5 times
+against pandera at a million and 1.2 at ten million, and about 3 times
+against dataframely. A different frame — more columns, more patterns,
+failures to report — will move it. Rerun it:
 
 ```bash
 uv run --group bench python benchmarks/validation.py

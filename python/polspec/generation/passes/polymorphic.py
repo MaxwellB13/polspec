@@ -8,7 +8,9 @@ distinct -- a unique column, or `(on, column)` declared unique together --
 needs each row's rank among its branch's rows, which a window cannot count from an `on`
 drawn row by row; so it writes `on` itself, in exact shares of its weights
 over a keyed permutation of the frame's rows, and maps each branch's ranks
-through a permutation of its target's keys. Inside a hierarchy the
+through a permutation of its target's keys -- or, for a pair declared unique
+together, a branch with no table through distinct values of the column's own
+declaration (2.4). Inside a hierarchy the
 hierarchy's pass writes the column instead, by its kind
 (`apply_windowed_hierarchy`).
 
@@ -28,7 +30,12 @@ from polspec import frames
 from polspec._ffi import column_plan, permuted_at, permuted_indices
 from polspec._ffi import generate_dataframe as _generate_dataframe
 from polspec.errors import GenerationError
-from polspec.generation.engine import domain_of
+from polspec.generation.engine import (
+    distinct_pool,
+    domain_of,
+    unique_at,
+    with_room,
+)
 from polspec.generation.passes.hierarchy import exact_counts
 from polspec.generation.seeds import pass_seed
 
@@ -134,6 +141,32 @@ def branch_shortfall(
     )
 
 
+def _undrawn(
+    key: PolymorphicKey,
+    value: Any,
+    spec: ColSpec,
+    count: int,
+    seed: int,
+    ranks: pl.Series,
+) -> pl.Series:
+    """The values the rows of a branch with no table hold, by their `ranks`
+    among its `count` rows: distinct ones of the column's declaration."""
+    pool = with_room(distinct_pool(spec), count)
+    if count:
+        # The last one is read first, so every window refuses alike.
+        try:
+            unique_at(key.column, pool, seed, pl.Series([count - 1], dtype=pl.UInt64))
+        except GenerationError as exc:
+            raise GenerationError(
+                f"PolymorphicKey {key.name!r} keys {key.column!r}, where no "
+                f"{key.on}={value!r} row holds a value twice, and that kind has "
+                f"no table: its {count:,} rows take distinct values of the "
+                f"column's own declaration, which has too few. Give it more, "
+                f"or generate fewer rows. ({exc})"
+            ) from exc
+    return frames.plain(unique_at(key.column, pool, seed, ranks))
+
+
 def apply_polymorphic_key(
     df: pl.DataFrame,
     columns: dict[str, ColSpec],
@@ -151,8 +184,9 @@ def apply_polymorphic_key(
 
     `branch_keys` are each branch's target keys, by its value, for the
     branches whose target was given; a row of any other branch -- a `None`
-    target, or one not given -- keeps its column as drawn, and a null key
-    stays null. With `distinct` -- a unique column, or `(on, column)` a
+    target, or one not given -- keeps its column as drawn, or, where
+    `(on, column)` is the composite key, takes distinct values of its
+    declaration, and a null key stays null. With `distinct` -- a unique column, or `(on, column)` a
     composite key -- each branch's rows take distinct keys, and the pass
     writes `on` too (see the module).
     """
@@ -203,5 +237,21 @@ def apply_polymorphic_key(
         picks = permuted_at(keys.len(), branch_seed(seed, value), ranks.filter(hit))
         values = frames.plain(keys.gather(picks)).cast(dtype)
         written = written.scatter(hit.arg_true(), values)
+    if not columns[column].unique:
+        # `(on, column)` is the key, so a branch with no table holds distinct
+        # values of its own. A unique column's draw is distinct already.
+        for at, value in enumerate(kinds):
+            if value is None or value in branch_keys:
+                continue
+            hit = (bucket == at) & present
+            values = _undrawn(
+                key,
+                value,
+                columns[column],
+                plan.counts[at],
+                branch_seed(seed, value),
+                ranks.filter(hit),
+            )
+            written = written.scatter(hit.arg_true(), values.cast(dtype))
     on_column = frames.plain(plan.values.gather(bucket)).cast(df.schema[on])
     return df.with_columns(written.alias(column), on_column.alias(on))

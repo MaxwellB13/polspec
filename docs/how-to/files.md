@@ -50,6 +50,18 @@ too since 2.0.* `polspec.to_dict(spec)`
 and `polspec.from_dict(data)` are the same file as plain Python data, for
 storing a spec somewhere other than a file.
 
+`from_yaml` reads a path, never text. To read YAML you hold as a string,
+parse it and hand over the data:
+
+```python
+import polspec
+import yaml
+
+text = Orders.to_yaml()
+spec = polspec.from_dict(yaml.safe_load(text))
+spec == Orders.spec  # True
+```
+
 The output is plain, readable YAML — defaults are omitted so the file shows
 only what you actually declared:
 
