@@ -9,6 +9,14 @@ page promises; before 1.0, a minor version could break any of them.
 
 ## [Unreleased]
 
+### Internal
+
+- CI runs the suite on macOS weekly and by hand, in a workflow of its own,
+  rather than on every pull request and commit: GitHub often had no macOS
+  runner to give, which failed runs no test had failed and held up
+  releases. The macOS wheels are built, and the Apple silicon one
+  smoke-tested, on every release as before.
+
 ## [2.4.0] - 2026-12-24
 
 **Faster, and right in more corners.** Validating a frame in memory takes a
