@@ -192,7 +192,7 @@ listed here is exactly what warns.
   Windows (x86-64).
 
 Every pull request runs the suite on the oldest and newest supported
-Python on Linux, macOS and Windows, and on Linux against both the lowest
-and the newest Polars polspec allows. Every commit to `main` runs it on
-every supported Python on Linux and Windows, and the oldest and newest on
-macOS. The deep property run is weekly.
+Python on Linux and Windows, and on Linux against both the lowest and the
+newest Polars polspec allows. Every commit to `main` runs it on every
+supported Python on both. The suite on macOS, on the oldest and newest
+Python, and the deep property run are weekly.

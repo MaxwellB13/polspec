@@ -1,11 +1,11 @@
 name: Test
 
 # A pull request runs the corners of the matrix: the oldest and newest
-# Python on each OS, with the floor job and the newest-Polars jobs (Linux
-# and Windows), nine test jobs in all. `main` runs every Python on Linux
-# and Windows, and the oldest and newest on macOS, whose runners GitHub
-# could not always start (2.1); so does the weekly run, which catches a
-# runner image or dependency that changed between pushes.
+# Python on Linux and Windows, with the floor job and the newest-Polars
+# jobs, seven test jobs in all. `main` runs every Python on both; so does
+# the weekly run, which catches a runner image or dependency that changed
+# between pushes. macOS has a workflow of its own, macos.yml, so that a
+# runner GitHub cannot start holds up neither a merge nor a release.
 # A release builds only from a commit whose run on `main` passed: see
 # release.yml.
 on:
@@ -90,13 +90,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12", "3.15"]' || '["3.12", "3.13", "3.14", "3.15"]') }}
-        # macOS's middle versions: the other two platforms run them, and
-        # every macOS-only failure to 2.0 was a runner or a download.
-        exclude:
-          - { os: macos-latest, python-version: "3.13" }
-          - { os: macos-latest, python-version: "3.14" }
 
     steps:
       - uses: actions/checkout@v7

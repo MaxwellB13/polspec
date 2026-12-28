@@ -217,8 +217,8 @@ page; keep the two in step.
 
 - **Python:** every CPython from 3.12 until its end of life, and each new
   release within one minor polspec release of its final. Adding one means a
-  classifier in `pyproject.toml`, the CI matrix in `test.yml`, and wheels
-  that install on it (`abi3-py312` covers the build).
+  classifier in `pyproject.toml`, the CI matrices in `test.yml` and
+  `macos.yml`, and wheels that install on it (`abi3-py312` covers the build).
 - **Polars:** the `polars` bounds in `pyproject.toml`. A floor moves only in
   a minor release, announced in the changelog of the release before. A new
   Polars major is supported in a minor release once the suite passes on it;
@@ -292,15 +292,19 @@ which is a placeholder.
    refuses a tag whose version has neither, so this is not a step that can be
    skipped and fixed later — v0.4.0 and v0.4.1 both were, and shipped
    claiming a released breaking change had not happened yet.
-3. Commit, merge to `main`, then tag that commit `vX.Y.Z` and push the tag.
+3. Run the *macOS* workflow (`.github/workflows/macos.yml`) from the Actions
+   tab, on the branch being released: nothing else runs the suite on macOS
+   except its weekly run, and the release does not wait for it. A job
+   *cancelled* after about 15 minutes with no steps never got a machine;
+   re-run it.
+4. Commit, merge to `main`, then tag that commit `vX.Y.Z` and push the tag.
    The tag can follow the merge straight away.
-4. The release workflow checks the tag against `pyproject.toml` and
+5. The release workflow checks the tag against `pyproject.toml` and
    `CHANGELOG.md`, and waits for the Test workflow's run on `main` for the
-   tagged commit -- every Python on Linux and Windows, the oldest and
-   newest on macOS -- refusing to build unless it
-   passed. It does not run the suite again. Then it builds wheels and
+   tagged commit -- every Python on Linux and Windows -- refusing to build
+   unless it passed. It does not run the suite again. Then it builds wheels and
    smoke-tests each, publishes to PyPI, and *drafts* a GitHub
    release with the wheels attached and notes generated from the merged
    pull requests, grouped by label as `.github/release.yml` says.
-5. Read the draft, edit the notes if they need it, and publish it from the
+6. Read the draft, edit the notes if they need it, and publish it from the
    release page. Nothing on GitHub is public until then; PyPI already is.

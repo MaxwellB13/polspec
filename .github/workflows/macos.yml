@@ -1,0 +1,53 @@
+name: macOS
+
+# The suite on macOS, on the oldest and newest Python, weekly and by hand
+# from the Actions tab. It is apart from the Test workflow because GitHub
+# often has no arm64 Mac to give: such a job is cancelled after 15 minutes
+# without running a step, which failed 25 jobs in the month to 2.4.0 and
+# held up its release, while no job that got a machine failed. Here a
+# missing runner reddens this workflow alone; a pull request, `main` and a
+# release wait for Linux and Windows.
+#
+# Run it by hand before a release: see CONTRIBUTING.md. The release still
+# builds the macOS wheels, and smoke-tests the Apple silicon one.
+on:
+  schedule:
+    - cron: "23 5 * * 1" # Mondays, 05:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (macos-latest, py${{ matrix.python-version }})
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The middle versions run on Linux and Windows.
+        python-version: ["3.12", "3.15"]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Sync dependencies
+        run: uv sync --all-extras --no-install-project
+
+      # Compiles the Rust extension only when its sources changed; see the
+      # action. Every later step is `uv run --no-sync`, as a sync would
+      # build polspec again.
+      - name: Install polspec
+        uses: ./.github/actions/install-polspec
+
+      - name: Run tests
+        run: uv run --no-sync pytest
+
+      - name: Run the worked example as a smoke test
+        run: uv run --no-sync python examples/related_specs.py
