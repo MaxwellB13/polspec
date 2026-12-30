@@ -5,6 +5,7 @@ predicates `when` accepts, and that rules behave the same under
 `method="cartesian"`.
 """
 
+import dataclasses
 import datetime as dt
 from decimal import Decimal
 
@@ -14,14 +15,17 @@ from polspec import (
     Bound,
     ColRule,
     ColSpec,
+    ForeignKey,
     FrameSpec,
     SpecError,
     TableSpec,
     col,
+    drift,
     from_dict,
     generate,
     generate_batches,
     inspect,
+    scan,
     to_dict,
 )
 
@@ -379,3 +383,200 @@ def test_a_rule_choosing_none_needs_a_nullable_column(bounds):
 def test_none_among_a_bounded_columns_own_choices_is_refused_by_name():
     with pytest.raises(SpecError, match="null_probability"):
         ColSpec(pl.Int64, bounds=(1, 9), nullable=True, choices=[1, None])
+
+
+# ---------------------------------------------------------------------------
+# a rule that gives a range, or says there is a value
+# ---------------------------------------------------------------------------
+
+_KIND = ColSpec(pl.Enum(["a", "b", "c"]))
+_A, _B = col("k") == "a", col("k") == "b"
+
+_RANGED = {
+    "int": (pl.Int64, (-500, 500), (None, -1)),
+    "int8_undeclared": (pl.Int8, None, (100, None)),
+    "int64_past_the_default": (pl.Int64, None, (5_000_000_000, None)),
+    "float": (pl.Float64, (0, 1), (0.5, 0.6)),
+    "float16": (pl.Float16, (0, 1), (0.5, 0.6)),
+    "decimal": (pl.Decimal(10, 2), (Decimal(1), Decimal(90)), ("9", "10.50")),
+    "date": (pl.Date, None, ("2024-01-01", dt.date(2024, 2, 1))),
+    "datetime": (
+        pl.Datetime("ms"),
+        None,
+        (dt.datetime(2024, 1, 1), dt.datetime(2024, 1, 2)),
+    ),
+    "duration": (pl.Duration("us"), None, (dt.timedelta(1), dt.timedelta(2))),
+}
+
+
+def _keeps_its_word(spec: TableSpec, rows: int = 3_000) -> pl.DataFrame:
+    """A frame of `spec`: valid, the same in batches and as a scan, no drift
+    from its own spec, which a file holds whole."""
+    frame = generate(spec, rows, seed=1)
+    assert inspect(spec, frame).passed
+    assert pl.concat(generate_batches(spec, rows, batch_size=333, seed=1)).equals(frame)
+    assert scan(spec, rows, seed=1).collect().equals(frame)
+    assert drift(spec, frame).unchanged
+    assert from_dict(to_dict(spec)) == spec
+    return frame
+
+
+@pytest.mark.parametrize("nullable", [True, False])
+@pytest.mark.parametrize("case", _RANGED)
+def test_a_rule_with_bounds_holds_its_rows_between_them(case, nullable):
+    dtype, own, given = _RANGED[case]
+    column = ColSpec(
+        dtype,
+        bounds=own,
+        nullable=True,
+        null_probability=0.3,
+        rules=[ColRule(when=_A, bounds=given, nullable=nullable)],
+    )
+    frame = _keeps_its_word(TableSpec("T", {"k": _KIND, "v": column}))
+    ruled = frame.filter(k="a")["v"]
+    low, high = column.rules[0].bounds.min, column.rules[0].bounds.max
+    assert low is None or ruled.min() >= low
+    assert high is None or ruled.max() <= high
+    assert ruled.n_unique() > 10
+    # A rule leaves nulls alone unless it says there are none.
+    assert (ruled.null_count() > 0) == nullable
+    assert frame.filter(k="b")["v"].null_count() > 0
+
+
+_PRESENT = {
+    "int": ColSpec(pl.Int64, bounds=(1, 9)),
+    "bool": ColSpec(pl.Boolean),
+    "pattern": ColSpec(pl.String, pattern=r"[A-Z]{3}\d"),
+    "email": ColSpec(pl.String, format="email"),
+    "extras": ColSpec(pl.String, format="email", extra_values={"n/a": 0.2}),
+    "weighted": ColSpec(pl.Enum, choices={"x": 0.9, "y": 0.1}),
+    "categorical": ColSpec(
+        pl.Categorical(pl.Categories("presence", physical=pl.UInt8))
+    ),
+    "struct": ColSpec(pl.Struct({"x": pl.Int8})),
+    "renamed": ColSpec(pl.Int64, seed_name="was"),
+}
+
+
+@pytest.mark.parametrize("case", _PRESENT)
+def test_a_rule_may_say_only_that_there_is_a_value(case):
+    """The nulls it matches are drawn as the column declares, and the values
+    already there are left."""
+    bare = dataclasses.replace(_PRESENT[case], nullable=True, null_probability=0.5)
+    ruled = dataclasses.replace(bare, rules=[ColRule(when=_A, nullable=False)])
+    frame = _keeps_its_word(TableSpec("T", {"k": _KIND, "v": ruled}))
+    plain = generate(TableSpec("T", {"k": _KIND, "v": bare}), frame.height, seed=1)
+    assert frame.filter(k="a")["v"].null_count() == 0
+    assert plain.filter(k="a")["v"].null_count() > 0
+    held = plain["v"].is_not_null() | (plain["k"] != "a")
+    assert frame.filter(held).equals(plain.filter(held))
+
+
+def test_a_value_filled_in_is_drawn_at_the_columns_weights():
+    column = ColSpec(
+        pl.Enum,
+        choices={"x": 0.9, "y": 0.1},
+        nullable=True,
+        null_probability=0.9,
+        rules=[ColRule(when=_A, nullable=False)],
+    )
+    frame = generate(TableSpec("T", {"k": _KIND, "v": column}), 30_000, seed=1)
+    assert frame.filter(k="a")["v"].eq("x").mean() == pytest.approx(0.9, abs=0.02)
+
+
+def test_the_first_rule_to_match_a_null_row_has_it():
+    """A row's null is the first matching rule's to keep: a later rule that
+    says there is a value does not fill it, and does not report it."""
+    column = ColSpec(
+        pl.Int64,
+        bounds=(1, 9),
+        nullable=True,
+        null_probability=0.5,
+        rules=[
+            ColRule(when=_A, choices=[1, 2]),
+            ColRule(when=_A | _B, choices=[3], nullable=False),
+        ],
+    )
+    frame = _keeps_its_word(TableSpec("T", {"k": _KIND, "v": column}))
+    assert set(frame.filter(k="a")["v"]) == {None, 1, 2}
+    assert set(frame.filter(k="b")["v"]) == {3}
+
+
+def test_a_ranged_rule_is_reported_with_what_it_asks():
+    column = ColSpec(
+        pl.Float64,
+        nullable=True,
+        rules=[ColRule(when=_A, bounds=(0, 1), nullable=False)],
+    )
+    spec = TableSpec("T", {"k": _KIND, "v": column})
+    frame = pl.DataFrame(
+        {"k": ["a", "a", "a", "a", "b"], "v": [None, 5.0, 0.5, float("nan"), 7.0]},
+        schema={"k": _KIND.dtype, "v": pl.Float64},
+    )
+    for held in (frame, frame.lazy()):
+        (finding,) = [f for f in inspect(spec, held) if f.code == "rule"]
+        assert finding.count == 2
+        assert finding.samples == (None, 5.0)
+        assert finding.details == {
+            "when": repr(_A),
+            "bounds": [0, 1],
+            "nullable": False,
+        }
+        assert "bounds=[0, 1], nullable=False" in finding.message
+
+
+def test_a_keyed_column_may_say_where_its_key_is():
+    """A foreign key keeps to where the nulls are, so a rule can say which
+    rows have one; a rule with bounds would be overwritten."""
+    parents = TableSpec("P", {"id": ColSpec(pl.Int64, bounds=(1, 5_000), unique=True)})
+    key = ForeignKey("v", references=parents, ref_columns="id")
+
+    def child(*rules: ColRule) -> TableSpec:
+        column = ColSpec(
+            pl.Int64,
+            bounds=(1, 5_000),
+            nullable=True,
+            null_probability=0.5,
+            rules=rules,
+        )
+        return TableSpec("C", {"k": _KIND, "v": column}, foreign_keys=[key])
+
+    spec = child(ColRule(when=_A, nullable=False), ColRule(when=_B, choices=[None]))
+    known = {"P": generate(parents, 20, seed=2)}
+    frame = generate(spec, 1_000, seed=1, references=known)
+    assert inspect(spec, frame, references=known).passed
+    assert frame.filter(k="a")["v"].null_count() == 0
+    assert frame.filter(k="b")["v"].count() == 0
+    with pytest.raises(SpecError, match="has a rule with bounds"):
+        child(ColRule(when=_A, bounds=(1, 9)))
+
+
+@pytest.mark.parametrize(
+    ("said", "why"),
+    [
+        ({}, "says nothing"),
+        ({"bounds": (None, None)}, "two open ends"),
+        ({"bounds": 3}, "must be a .min, max. pair"),
+        ({"bounds": (1, 2), "choices": [1]}, "choices or bounds, not both"),
+        ({"choices": [None], "nullable": False}, "holds None"),
+        ({"nullable": None}, "must be True or False"),
+    ],
+)
+def test_a_rule_that_cannot_be_kept_is_refused(said, why):
+    with pytest.raises(SpecError, match=why):
+        ColRule(when=_A, **said)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "bounds", "declared", "why"),
+    [
+        (pl.Int64, (0, 50), {"bounds": (1, 9)}, "reach outside this column's bounds"),
+        (pl.Int64, (1, 2), {"choices": [1, 2, 3]}, "on a column with choices"),
+        (pl.Int8, (0, 500), {}, r"ColRule.bounds max \(500\) is outside the range"),
+        (pl.String, (1, 2), {}, "ColRule.bounds is only supported for numeric"),
+        (pl.Date, ("soon", None), {}, "ColRule.bounds min .* is not an ISO date"),
+    ],
+)
+def test_a_rules_bounds_are_held_to_what_the_column_holds(dtype, bounds, declared, why):
+    with pytest.raises(SpecError, match=why):
+        ColSpec(dtype, rules=[ColRule(when=_A, bounds=bounds)], **declared)

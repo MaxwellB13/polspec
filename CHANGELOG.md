@@ -9,8 +9,22 @@ page promises; before 1.0, a minor version could break any of them.
 
 ## [Unreleased]
 
+### Added
+
+- **A rule can give a range, or say there is a value.**
+  `ColRule(when=..., bounds=(None, -1))` holds a number, date or time to a
+  range on the rows it matches, and `nullable=False`, alone or beside
+  `choices` or `bounds`, says those rows are never null: a refund is
+  negative, a shipped order has its date. Generated, streamed, validated,
+  compared by `diff()`, and kept in spec files, whose format stays at
+  version 4; polspec 2.4 refuses a file that uses either, by the key. See
+  [Conditional ranges and presence](https://maxwellb13.github.io/polspec/how-to/constraints/#conditional-ranges-and-presence).
+
 ### Performance
 
+- **A rule on a number, date or category takes about a quarter less time** to
+  generate: 8 ms to 6 over a million rows, for a rule matching a quarter of
+  them. No seeded output moves.
 - **`drift()` takes about a quarter of the time on a large frame** (a
   million rows of eleven columns: 130 ms to 32). A column of
   declared values was counted up to three times and is counted once, and the

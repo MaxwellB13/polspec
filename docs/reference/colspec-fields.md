@@ -37,7 +37,7 @@ and `null_probability` describe the cell itself.
 | `distribution_params` | `distribution_params` | a `distribution`, or a `Boolean`'s `p` | the distribution's parameters | — |
 | `choices` | `choices` | any scalar value | draws from them, as a finite domain | a value outside them is a `choices` finding |
 | `weights` | `weights` | `choices`, an `Enum`, or a `Boolean` | biases the draw | — (drift compares them to observed frequencies) |
-| `rules` | `rules` | scalar columns | rewrites the rows a rule's condition matches | a matched row outside the rule's choices is a `rule` finding |
+| `rules` | `rules` | scalar columns | rewrites the rows a rule's condition matches | a matched row holding what the rule does not allow is a `rule` finding |
 | `validators` | `validators` | every column | — (not read) | a row failing one is a `validator` finding |
 | `derive` | `derive` | a scalar column | computes it from the columns it reads, after them | a value not its expression's is a `derived` finding |
 | `text_format` | `text_format` | a `Date`, `Datetime` or `Time` column | — in memory; a CSV or NDJSON file polspec writes holds the column as this text | with `parse_text=True`, and in `read()`, text is read with it; a value it does not read is a `dtype` finding |

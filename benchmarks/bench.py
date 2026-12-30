@@ -226,6 +226,21 @@ class Ruled(FrameSpec):
     )
 
 
+class RuledRanges(FrameSpec):
+    """Rules that give a range, and a value where one must be."""
+
+    kind = ColSpec(pl.Enum(["sale", "refund", "fee"]))
+    amount = ColSpec(
+        pl.Int64,
+        bounds=(-500, 500),
+        nullable=True,
+        rules=(
+            ColRule(when=col("kind") == "refund", bounds=(None, -1)),
+            ColRule(when=col("kind") == "sale", bounds=(1, None), nullable=False),
+        ),
+    )
+
+
 class SelfKeyed(FrameSpec):
     """A self-referencing foreign key, sampled from the frame as it stands."""
 
@@ -825,6 +840,7 @@ CASES: tuple[Case, ...] = (
         "cartesian", "regression", (1_000_000,), _polspec(Coverage, method="cartesian")
     ),
     Case("rules", "regression", (1_000_000,), _polspec(Ruled)),
+    Case("rules_ranged", "regression", (1_000_000,), _polspec(RuledRanges)),
     Case("derived", "regression", (1_000_000,), _polspec(Derived)),
     Case("foreign_key_self", "regression", (1_000_000,), _polspec(SelfKeyed)),
     Case(

@@ -79,10 +79,11 @@ def passes_of(spec: TableSpec) -> list[Pass]:
         if not col.rules:
             continue
         reads = {n for rule in col.rules for n in root_names(rule.when)}
-        # A rule's choices replace the draw, NaN included; nulls are left
-        # where they fell, and a rule choosing None writes more.
+        # A rule's values replace the draw, NaN included; nulls are left
+        # where they fell, but a rule choosing None writes more of them and
+        # one with nullable=False takes them away.
         overrides = {WEIGHTS, DISTRIBUTION, VALUES, NAN_RATE}
-        if any(None in rule.choices for rule in col.rules):
+        if any(rule.writes_nulls or not rule.nullable for rule in col.rules):
             overrides.add(NULL_RATE)
         passes.append(
             Pass(

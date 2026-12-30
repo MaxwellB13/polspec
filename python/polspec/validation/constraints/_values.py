@@ -40,6 +40,7 @@ from polspec.checks import failure_mask
 from polspec.spec import element_of, entries_of, field_of
 from polspec.validation.constraints._base import (
     Constraint,
+    as_bounded,
     as_strings,
     repeated,
 )
@@ -522,15 +523,9 @@ def _bounds_claim(value: _Value) -> Constraint | None:
     bounds = value.spec.bounds
     if not value.options.bounds or bounds is None or bounds.is_open_both:
         return None
-    # A temporal standing in for another is measured as `cast=True` would
-    # hand it back, as choices are (`in_values`): in its own unit or kind a
-    # bound can round -- a microsecond past midnight, on a `Date`, is that
-    # day -- and pass a value the cast then puts outside it. A number is
-    # measured as it is: a cast could only lose an out-of-range value.
-    dtype = value.spec.value_dtype
-    measured, measured_dtype = value.column, value.actual_dtype
-    if value.actual_dtype.is_temporal() and value.actual_dtype != dtype:
-        measured, measured_dtype = value.column.cast(dtype, strict=False), dtype
+    measured, measured_dtype = as_bounded(
+        value.column, value.spec.value_dtype, value.actual_dtype
+    )
     return _Bounds(
         key=f"{value.where}__bounds",
         mask=value.valued & out_of_bounds(measured, bounds, measured_dtype),

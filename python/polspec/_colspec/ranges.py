@@ -6,6 +6,7 @@ Internal: not part of the public API.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import decimal
 import math
@@ -60,6 +61,55 @@ def normalize_ranges(spec: colspec_module.ColSpec) -> None:
             f"{spec.list_length!r}. An open end (None) is supported on "
             "ColSpec.bounds only."
         )
+
+
+def normalize_rule_bounds(spec: colspec_module.ColSpec) -> None:
+    """Each rule's `bounds`, read into the column's own type and held to what
+    the column can hold: the claims a column's own bounds are held to, and
+    those bounds themselves."""
+    if all(rule.bounds is None for rule in spec.rules):
+        return
+    object.__setattr__(
+        spec,
+        "rules",
+        tuple(
+            rule
+            if rule.bounds is None
+            else dataclasses.replace(rule, bounds=_rule_bounds(spec, rule.bounds))
+            for rule in spec.rules
+        ),
+    )
+
+
+def _rule_bounds(spec: colspec_module.ColSpec, given: Any) -> Bound:
+    try:
+        read = colspec_module.ColSpec(spec.dtype, bounds=given).bounds
+    except SpecError as exc:
+        # The same claims, in the same words, about the rule's.
+        raise SpecError(str(exc).replace("ColSpec.bounds", "ColRule.bounds")) from None
+    assert read is not None  # noqa: S101 - ColRule refused two open ends
+    if spec.choices is not None:
+        raise SpecError(
+            f"ColRule.bounds {read} on a column with choices: the column holds "
+            "only its choices. Give the rule the ones it allows, as choices=."
+        )
+    own = spec.bounds
+    if own is not None:
+        low, high = (
+            None if end is None else bound_endpoint_to_physical(end, spec.value_dtype)
+            for end in (own.min, own.max)
+        )
+        for end in (read.min, read.max):
+            if end is None:
+                continue
+            at = bound_endpoint_to_physical(end, spec.value_dtype)
+            if (low is not None and at < low) or (high is not None and at > high):
+                raise SpecError(
+                    f"ColRule.bounds {read} reach outside this column's bounds "
+                    f"{own}, which every row is held to. Widen the column's, or "
+                    "narrow the rule's."
+                )
+    return read
 
 
 def temporal_endpoints(

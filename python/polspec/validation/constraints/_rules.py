@@ -1,5 +1,5 @@
 """A `ColRule` as a constraint: on the rows its `when` matches and no earlier
-rule claimed, the value is one of the rule's choices.
+rule claimed, the value is one the rule allows.
 """
 
 from __future__ import annotations
@@ -19,10 +19,10 @@ if TYPE_CHECKING:
     from polspec.spec import ColSpec
 
 
-from polspec._colspec.masks import in_values
+from polspec._colspec.masks import in_values, out_of_bounds
 from polspec.expr import root_names
 from polspec.rules import rule_condition
-from polspec.validation.constraints._base import Constraint, as_strings
+from polspec.validation.constraints._base import Constraint, as_bounded, as_strings
 
 
 @dataclass(kw_only=True)
@@ -36,16 +36,28 @@ class _RuleHolds(Constraint):
         return (self.column,)
 
     def details(self, stats: dict[str, list]) -> dict[str, Any]:
-        return {
-            "when": repr(self.rule.when),
-            "choices": list(self.rule.choices),
-        }
+        rule = self.rule
+        details: dict[str, Any] = {"when": repr(rule.when)}
+        if rule.choices is not None:
+            details["choices"] = list(rule.choices)
+        if rule.bounds is not None:
+            details["bounds"] = [rule.bounds.min, rule.bounds.max]
+        if not rule.nullable:
+            details["nullable"] = False
+        return details
 
     def message(self, count: int, samples: list, stats: dict[str, list]) -> str:
+        rule = self.rule
+        said = [f"when={rule.when}"]
+        if rule.choices is not None:
+            said.append(f"choices={rule.choices}")
+        if rule.bounds is not None:
+            said.append(f"bounds={rule.bounds}")
+        if not rule.nullable:
+            said.append("nullable=False")
         return (
             f"Column '{self.column}': found {count} value(s) violating "
-            f"ColRule(when={self.rule.when}, choices={self.rule.choices}). "
-            f"Violating samples: {samples}"
+            f"ColRule({', '.join(said)}). Violating samples: {samples}"
         )
 
 
@@ -85,22 +97,39 @@ def rule_constraints(
         applies = matches & ~claimed
         claimed = claimed | matches
 
-        if is_textual(actual_dtype):
-            in_choices = column.cast(pl.String).is_in(
-                as_strings(rule.choices, spec.dtype)
-            )
-            sample_expr = column.cast(pl.String)
+        refused = _refused(column, rule, spec, actual_dtype)
+        if refused is None:
+            broken = column.is_null()
+        elif rule.nullable:
+            broken = column.is_not_null() & refused
         else:
-            in_choices = in_values(column, rule.choices, spec.value_dtype, actual_dtype)
-            sample_expr = column
-
+            broken = column.is_null() | refused
         constraints.append(
             _RuleHolds(
                 key=f"{name}__rule_{index}",
-                mask=applies & column.is_not_null() & ~in_choices,
-                sample_expr=sample_expr,
+                mask=applies & broken,
+                sample_expr=column.cast(pl.String)
+                if is_textual(actual_dtype)
+                else column,
                 column=name,
                 rule=rule,
             )
         )
     return constraints
+
+
+def _refused(
+    column: pl.Expr, rule: ColRule, spec: ColSpec, actual: pl.DataType
+) -> pl.Expr | None:
+    """The present values `rule` does not allow, or None when it says only
+    that there is one."""
+    if rule.choices is not None:
+        if is_textual(actual):
+            return ~column.cast(pl.String).is_in(as_strings(rule.choices, spec.dtype))
+        return ~in_values(column, rule.choices, spec.value_dtype, actual)
+    if rule.bounds is None:
+        return None
+    measured, dtype = as_bounded(column, spec.value_dtype, actual)
+    outside = out_of_bounds(measured, rule.bounds, dtype)
+    # As for a column's own bounds, a NaN is no value to be in or out.
+    return outside & column.is_not_nan() if actual.is_float() else outside

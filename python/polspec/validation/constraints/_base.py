@@ -218,6 +218,23 @@ def as_strings(values: Sequence[Any], dtype: pl.DataType) -> list[str]:
         return [str(v) for v in values]
 
 
+def as_bounded(
+    column: pl.Expr, declared: pl.DataType, actual: pl.DataType
+) -> tuple[pl.Expr, pl.DataType]:
+    """`column` as bounds declared on a `declared` column measure it, and the
+    dtype it then has.
+
+    A temporal standing in for another is measured as `cast=True` would
+    hand it back, as choices are (`in_values`): in its own unit or kind a
+    bound can round -- a microsecond past midnight, on a `Date`, is that
+    day -- and pass a value the cast then puts outside it. A number is
+    measured as it is: a cast could only lose an out-of-range value.
+    """
+    if actual.is_temporal() and actual != declared:
+        return column.cast(declared, strict=False), declared
+    return column, actual
+
+
 def repeated(columns: Sequence[pl.Expr]) -> pl.Expr:
     """Whether `columns`' values may repeat together, on the rows where none
     is null: a `suspect` for a uniqueness claim. Equal rows have equal

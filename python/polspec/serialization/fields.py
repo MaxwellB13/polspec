@@ -75,6 +75,10 @@ def _if_falsy(value: Any, obj: Any) -> bool:
     return not value
 
 
+def _if_true(value: Any, obj: Any) -> bool:
+    return value is True
+
+
 def _if_false(value: Any, obj: Any) -> bool:
     return value is False
 
@@ -350,12 +354,20 @@ COLRULE_FIELDS: tuple[Field, ...] = (
     ),
     Field(
         "choices",
-        omit_if=_never,
         to_data=_values_to_data,
         from_data=lambda v, ctx, path: _values_from_data(v, path),
         to_source=lambda v: repr(list(v)),
     ),
     Field("weights", to_data=list, keyword="_weights"),
+    # Added in 2.5 on version 4, written only when set, and refused by name
+    # by a release that does not know them.
+    Field(
+        "bounds",
+        to_data=_bound_to_data,
+        from_data=_bound_from_data,
+        to_source=_bound_to_source,
+    ),
+    Field("nullable", omit_if=_if_true),
 )
 
 
@@ -500,7 +512,7 @@ COLSPEC_FIELDS: tuple[Field, ...] = (
 
 
 def _rule_to_source(rule: ColRule) -> str:
-    if rule.weights is None:
+    if rule.choices is None or rule.weights is None:
         return to_source(rule, COLRULE_FIELDS, "ColRule")
     written = {
         "choices": _weighted_source(rule.choices, rule.weights),

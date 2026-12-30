@@ -269,7 +269,7 @@ def validate_unique_is_generatable(spec: colspec_module.ColSpec) -> None:
     if spec.rules:
         raise SpecError(
             "ColSpec cannot be unique=True and carry rules: a rule "
-            "overwrites matched rows with values from a fixed set, which "
+            "overwrites matched rows with values drawn on their own, which "
             "would reintroduce the duplicates uniqueness rules out. Drop "
             "the rules, or the uniqueness."
         )
