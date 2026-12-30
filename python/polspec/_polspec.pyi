@@ -110,6 +110,17 @@ def drawn_from_table(
     sorted `table` of physical values: `Float64`, interpolated, or
     `Int64` or `Int128`, stepped in whole units. The result has the table's dtype."""
 
+def child_starts(parents: int, children: int, seed: int) -> pl.Series:
+    """Where each parent's children start among `children` ranks, and where
+    the last's end (`UInt64`): every parent one, the rest shared out evenly
+    at random."""
+
+def child_parents(
+    starts: pl.Series, rows: int, seed: int, first: int, n: int
+) -> pl.Series:
+    """The parent of each of rows `first..first + n` of a frame of `rows`, by
+    the ranks `starts` gives each (`UInt32`), null for a row with none."""
+
 def drawn_indices(
     seed: int, valid: int, first: int, count: int, size: int
 ) -> pl.Series:

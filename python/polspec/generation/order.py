@@ -81,7 +81,7 @@ def drawn_values(
     reason = why_not_drawn(spec)
     if reason is not None:
         raise GenerationError(f"Column {name!r} cannot be drawn in order: {reason}.")
-    valid = frame_rows - _null_count(spec, frame_rows)
+    valid = frame_rows - null_count(spec, frame_rows)
     stop = min(row_offset + rows, valid)
     count = max(0, stop - row_offset)
     parts = []
@@ -97,7 +97,8 @@ def drawn_values(
     return pl.concat(parts).alias(name)
 
 
-def _null_count(spec: ColSpec, n: int) -> int:
+def null_count(spec: ColSpec, n: int) -> int:
+    """How many of `n` rows are null where a pass counts them out exactly."""
     return round(spec.null_probability * n) if spec.nullable else 0
 
 

@@ -625,7 +625,7 @@ def _report(
     # `passing_rows()` costs no second validation. A new claim of that kind
     # belongs here (the passing-rows property in the contract tests says so).
     relates_rows = bool(spec.order_by) or any(
-        fk.references == "self" for fk in spec.foreign_keys
+        fk.references == "self" or fk.every_parent for fk in spec.foreign_keys
     )
     return ValidationReport(
         spec.name,

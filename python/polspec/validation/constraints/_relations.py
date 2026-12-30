@@ -84,6 +84,7 @@ def foreign_key_findings(
     pending: list[
         tuple[ForeignKey, pl.LazyFrame | None, pl.LazyFrame, Any, Branch | None]
     ] = []
+    unheld: list[tuple[ForeignKey, pl.LazyFrame]] = []
     local_schema = lf.collect_schema()
     branches = branches or {}
 
@@ -102,15 +103,79 @@ def foreign_key_findings(
             lf, local_schema, fk, parent_lf, parent_schema, branch
         )
         pending.append((fk, target_lf, stats, orphans_of, branch))
+        if fk.every_parent:
+            unheld.append((fk, _unheld(lf, local_schema, fk, parent_lf)))
 
     if pending:
-        results = pl.collect_all([p[2] for p in pending], **collect_kwargs)
+        queries = [p[2] for p in pending] + [query for _, query in unheld]
+        results = pl.collect_all(queries, **collect_kwargs)
         for (fk, target_lf, _, orphans_of, branch), stats in zip(
-            pending, results, strict=True
+            pending, results, strict=False
         ):
             if stats["cnt"][0]:
                 findings.append(_orphaned(fk, target_lf, stats, orphans_of, branch))
+        for (fk, _), stats in zip(unheld, results[len(pending) :], strict=True):
+            if stats["cnt"][0]:
+                findings.append(_childless(fk, stats))
     return findings
+
+
+def _unheld(
+    lf: pl.LazyFrame,
+    local_schema: pl.Schema,
+    fk: ForeignKey,
+    parent_lf: pl.LazyFrame,
+) -> pl.LazyFrame:
+    """The count, of how many, and samples of the parent keys no row of `lf`
+    holds. The parent's are read at the local dtype, as `_orphans` reads
+    them: one it cannot hold is null there, and so held by none."""
+    names = [f"key_{i}" for i in range(len(fk.columns))]
+    keys = [f"local_{i}" for i in range(len(fk.columns))]
+    offered = (
+        parent_lf.select(
+            frames.column(c).alias(n)
+            for c, n in zip(fk.ref_columns, names, strict=True)
+        )
+        .drop_nulls()
+        .unique(maintain_order=True)
+        .with_columns(
+            frames.column(n).cast(local_schema[c], strict=False).alias(k)
+            for n, k, c in zip(names, keys, fk.columns, strict=True)
+        )
+    )
+    held = lf.select(
+        frames.column(c).alias(k) for c, k in zip(fk.columns, keys, strict=True)
+    ).unique()
+    missing = offered.join(held, on=keys, how="anti", maintain_order="left")
+    sampled = frames.column(names[0]) if len(names) == 1 else pl.struct(names)
+    return missing.select(
+        pl.len().alias("cnt"), sampled.head(MAX_SAMPLES).implode().alias("samples")
+    )
+
+
+def _childless(fk: ForeignKey, stats: pl.DataFrame) -> Finding:
+    """The finding of a key that says `every_parent=True` and is not held by
+    every one: a verdict on the whole frame, as no row of it is at fault."""
+    count = int(stats["cnt"][0])
+    samples: list[Any] = stats["samples"][0].to_list()
+    if len(fk.columns) > 1:
+        samples = [tuple(s.values()) for s in samples]
+    return Finding(
+        code="childless_parent",
+        key=f"fk:{fk.name}:every_parent",
+        message=(
+            f"ForeignKey '{fk.name}' ({list(fk.columns)} -> "
+            f"{fk.references}.{list(fk.ref_columns)}) says every parent has a "
+            f"row, but {count} have none. Parents without one: {samples}"
+        ),
+        columns=tuple(fk.columns),
+        samples=tuple(samples),
+        details={
+            "target": fk.references,
+            "ref_columns": list(fk.ref_columns),
+            "parents": count,
+        },
+    )
 
 
 def _missing_reference(

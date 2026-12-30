@@ -125,6 +125,11 @@ def why_unkeepable(
             "n rows, and keeping checks reads rows past them, which have no "
             "share"
         )
+    if any(fk.every_parent for fk in spec.foreign_keys):
+        return (
+            "a foreign key with every_parent=True shares its parents out over "
+            "exactly n rows, and taking a row out could leave a parent with none"
+        )
     if spec.order == "drawn":
         return (
             "its order is drawn over exactly n rows, and keeping checks reads "

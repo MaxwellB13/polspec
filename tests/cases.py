@@ -484,6 +484,20 @@ STREAMED = TableSpec(
     foreign_keys=[ForeignKey("account", references="P", ref_columns="id")],
 )
 
+# 2.5: a key every parent has a row by, the rest shared out, nulls counted.
+SHARED = TableSpec(
+    "SO",
+    {
+        "account": ColSpec(
+            pl.Int64, bounds=(1, 500), nullable=True, null_probability=0.1
+        ),
+        "qty": ColSpec(pl.Int64, bounds=(1, 20)),
+    },
+    foreign_keys=[
+        ForeignKey("account", references="P", ref_columns="id", every_parent=True)
+    ],
+)
+
 # 2.3: a hierarchy over another table, its parent column keyed to it -- the
 # nodes with children drawn from the parent's keys, the others from the
 # child column's declaration.

@@ -90,6 +90,28 @@ def permuted_at(domain: int, seed: int, indices: pl.Series) -> pl.Series:
         raise GenerationError(str(exc)) from exc
 
 
+def child_starts(parents: int, children: int, seed: int) -> pl.Series:
+    """Where each of `parents` parents' children start among `children`
+    ranks, and where the last's end: every parent has one, and the rest are
+    shared out evenly at random. Too few children is a `GenerationError`."""
+    try:
+        return _extension().child_starts(parents, children, seed)
+    except ValueError as exc:
+        raise GenerationError(str(exc)) from exc
+
+
+def child_parents(
+    starts: pl.Series, rows: int, seed: int, first: int, n: int
+) -> pl.Series:
+    """The parent, as an index, of each of rows `[first, first + n)` of a
+    frame of `rows` whose children `child_starts` shared out: a window takes
+    what the whole frame takes there. Null for a row with no parent."""
+    try:
+        return _extension().child_parents(starts, rows, seed, first, n)
+    except ValueError as exc:
+        raise GenerationError(str(exc)) from exc
+
+
 def drawn_indices(
     seed: int, valid: int, first: int, count: int, size: int
 ) -> pl.Series:

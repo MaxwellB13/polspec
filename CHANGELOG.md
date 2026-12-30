@@ -19,9 +19,19 @@ page promises; before 1.0, a minor version could break any of them.
   compared by `diff()`, and kept in spec files, whose format stays at
   version 4; polspec 2.4 refuses a file that uses either, by the key. See
   [Conditional ranges and presence](https://maxwellb13.github.io/polspec/how-to/constraints/#conditional-ranges-and-presence).
+- **A foreign key can give every parent a row.**
+  `ForeignKey(..., every_parent=True)` says each parent has at least one
+  child, as an order has at least one line. Generation gives each one and
+  shares the rest out at random, the same in batches and scans, and says how
+  many rows to ask for when there are too few; validation reports the
+  parents with none as a new structural finding, `childless_parent`. It is
+  off unless asked for, and moves no seeded output. See
+  [Every parent at least once](https://maxwellb13.github.io/polspec/how-to/constraints/#every-parent-at-least-once).
 
 ### Performance
 
+- **A unique foreign key draws its parents about ten times as fast**: 40 ms
+  to 4 for two million rows, before the values are read. Same rows.
 - **A rule on a number, date or category takes about a quarter less time** to
   generate: 8 ms to 6 over a million rows, for a rule matching a quarter of
   them. No seeded output moves.

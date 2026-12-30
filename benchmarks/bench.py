@@ -499,6 +499,15 @@ class Payment(FrameSpec):
     __foreign_keys__ = [ForeignKey("account_id", references=Account)]
 
 
+class EveryPayment(FrameSpec):
+    """`Payment`, but every account has one, and the rest are shared out."""
+
+    payment_id = ColSpec(pl.Int64, bounds=(1, 100_000_000), unique=True)
+    account_id = ColSpec(pl.Int64, bounds=(1, 10_000_000))
+    amount = ColSpec(pl.Float64, bounds=(0.0, 1_000.0))
+    __foreign_keys__ = [ForeignKey("account_id", references=Account, every_parent=True)]
+
+
 @functools.cache
 def _accounts(n: int) -> pl.DataFrame:
     return Account.generate(n, seed=SEED)
@@ -506,6 +515,10 @@ def _accounts(n: int) -> pl.DataFrame:
 
 def _foreign_key_parent(n: int) -> None:
     Payment.generate(n, seed=SEED, references={Account: _accounts(1_000_000)})
+
+
+def _foreign_key_every_parent(n: int) -> None:
+    EveryPayment.generate(n, seed=SEED, references={Account: _accounts(500_000)})
 
 
 def _foreign_key_batches(n: int) -> None:
@@ -887,6 +900,12 @@ CASES: tuple[Case, ...] = (
     Case("sink_parquet", "regression", (1_000_000,), _sink_parquet),
     # Around generation.
     Case("foreign_key_parent", "regression", (1_000,), _foreign_key_parent),
+    Case(
+        "foreign_key_every_parent",
+        "regression",
+        (1_000_000,),
+        _foreign_key_every_parent,
+    ),
     Case("foreign_key_batches", "regression", (1_000_000,), _foreign_key_batches),
     Case("profile", "regression", (1_000_000,), _profile),
     Case("profile_text", "regression", (1_000_000,), _profile_text),

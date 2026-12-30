@@ -51,6 +51,13 @@ class ForeignKey:
     name : str | None, optional
         A human-readable identifier. Defaults to a name derived from the
         columns and target.
+    every_parent : bool, optional
+        Every key the parent holds is held by at least one row here, as an
+        order has at least one line. Generation gives each parent one row
+        and shares the rest out evenly at random, and refuses fewer rows
+        than there are parents; validation reports the parents with none
+        (`childless_parent`). Not for a key into the spec's own rows.
+        *Since 2.5.*
 
     Notes
     -----
@@ -85,6 +92,7 @@ class ForeignKey:
     references: str
     ref_columns: tuple[str, ...] = FILLED_IN
     name: str = FILLED_IN
+    every_parent: bool = False
     # The spec the key points at, when it was declared against one or a
     # registry has resolved its name. Filled in, never passed.
     # Left out of the repr: it is the whole parent spec, and `references`
@@ -100,6 +108,7 @@ class ForeignKey:
             references: type[FrameSpec] | TableSpec | str,
             ref_columns: str | Sequence[str] | None = None,
             name: str | None = None,
+            every_parent: bool = False,
         ) -> None: ...
 
     def __post_init__(self) -> None:
@@ -147,6 +156,24 @@ class ForeignKey:
         if name is None:
             object.__setattr__(self, "name", default_fk_name(cols, ref))
 
+        if not isinstance(self.every_parent, bool):
+            raise SpecError(
+                "ForeignKey.every_parent must be True or False, got "
+                f"{self.every_parent!r}"
+            )
+        if self.every_parent and ref == "self":
+            raise SpecError(
+                f"ForeignKey {self.name!r} is every_parent=True on a key into the "
+                "spec's own rows: every row would need another pointing at it, "
+                "so none could come last. Leave it out, or reference another spec."
+            )
+
+    def __repr__(self) -> str:
+        given = ["columns", "references", "ref_columns", "name"]
+        if self.every_parent:
+            given.append("every_parent")
+        return f"ForeignKey({', '.join(f'{n}={getattr(self, n)!r}' for n in given)})"
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ForeignKey):
             return False
@@ -155,10 +182,19 @@ class ForeignKey:
             and self.columns == other.columns
             and self.ref_columns == other.ref_columns
             and self.references == other.references
+            and self.every_parent == other.every_parent
         )
 
     def __hash__(self) -> int:
-        return hash((self.name, self.columns, self.ref_columns, self.references))
+        return hash(
+            (
+                self.name,
+                self.columns,
+                self.ref_columns,
+                self.references,
+                self.every_parent,
+            )
+        )
 
 
 def bound_to(fk: ForeignKey, target: TableSpec) -> ForeignKey:

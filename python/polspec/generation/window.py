@@ -21,15 +21,19 @@ import polars as pl
 
 from polspec import frames
 from polspec._ffi import chunk_size
+from polspec.errors import GenerationError
 from polspec.foreign_key import ForeignKey, PolymorphicKey
 from polspec.generation.engine import generate_cartesian, generate_random, readable_at
 from polspec.generation.order import drawn_column, drawn_values
 from polspec.generation.parents import Parents
 from polspec.generation.passes.derived import apply_derived
 from polspec.generation.passes.foreign_keys import (
+    SharedOut,
     apply_foreign_key,
+    apply_shared_out,
     apply_windowed_self_key,
     parent_keys_of,
+    shared_out,
 )
 from polspec.generation.passes.hierarchy import (
     apply_hierarchy,
@@ -52,7 +56,7 @@ from polspec.sizing import estimated_size
 from polspec.spec import ColSpec
 from polspec.tablespec import TableSpec
 
-__all__ = ["Blocks", "Call"]
+__all__ = ["Blocks", "Call", "check_every_parent"]
 
 Runner = Callable[[pl.DataFrame], pl.DataFrame]
 
@@ -75,6 +79,22 @@ class Call:
     cartesian: bool = False
     cycles: int = 0
     self_references: int = 0
+    # How each key with `every_parent=True` shares the frame out, by the key
+    # and the frame's length: settled once, for every window.
+    _shared: dict[tuple[str, int], SharedOut] = field(default_factory=dict)
+
+    def shared_out(self, fk: ForeignKey, parents: int) -> SharedOut:
+        """The frame's rows shared out among `fk`'s `parents` keys."""
+        at = (fk.name, self.frame_rows)
+        if at not in self._shared:
+            self._shared[at] = shared_out(
+                fk,
+                self.spec.columns,
+                parents,
+                self.frame_rows,
+                pass_seed(self.seed, f"fk:{fk.name}"),
+            )
+        return self._shared[at]
 
     def read(
         self, offset: int, rows: int, *, drawn: pl.DataFrame | None = None
@@ -99,6 +119,23 @@ class Call:
         drawn = generate_cartesian(dict(self.spec.columns), rows, self.seed)
         call = dataclasses.replace(self, frame_rows=max(self.frame_rows, drawn.height))
         return call, _passed(_Window(call, 0, coverage=True), drawn)
+
+
+def check_every_parent(call: Call) -> None:
+    """Refuses, before a row is made, a key with `every_parent=True` whose
+    parents cannot each have a row."""
+    in_tree = {fk.name for fk in hierarchy_keys(call.spec) if fk is not None}
+    for fk in call.spec.foreign_keys:
+        keys = call.parents.keys(fk) if fk.every_parent else None
+        if keys is None:
+            continue
+        if fk.name in in_tree:
+            raise GenerationError(
+                f"ForeignKey '{fk.name}' has every_parent=True on a column "
+                f"{call.spec.name}'s __hierarchy__ writes, which draws a key a "
+                "node and not every key. Drop every_parent, or the hierarchy."
+            )
+        call.shared_out(fk, keys.height)
 
 
 @dataclass(frozen=True)
@@ -252,6 +289,9 @@ def _keyed(df: pl.DataFrame, *, window: _Window, fk: ForeignKey) -> pl.DataFrame
     keys = window.call.parents.keys(fk) if df.height else None
     if keys is None:
         return df
+    if fk.every_parent:
+        shared = window.call.shared_out(fk, keys.height)
+        return apply_shared_out(df, fk, keys, shared, row_offset=window.offset)
     name = f"fk:{fk.name}"
     return apply_foreign_key(
         df,

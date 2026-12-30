@@ -1136,6 +1136,13 @@ def _compare_foreign_keys(old: TableSpec, new: TableSpec) -> list[DriftFinding]:
         [identity(fk) for fk in new.foreign_keys],
         lambda fk: fk[0],
         lambda fk: fk[1],
+    ) + _table_named(
+        # A claim of its own: asking it of a key kept adds it, and no more.
+        "every_parent",
+        [identity(fk) for fk in old.foreign_keys if fk.every_parent],
+        [identity(fk) for fk in new.foreign_keys if fk.every_parent],
+        lambda fk: fk[0],
+        lambda fk: fk[1],
     )
 
 

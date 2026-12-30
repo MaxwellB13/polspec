@@ -195,7 +195,8 @@ Every row kept is a row of the one frame the seed describes, so:
 
 Some checks cannot be kept: under `method="cartesian"`, whose coverage
 set filtering would break; beside a `__hierarchy__` or a key into the
-spec's own rows, which link rows to rows that filtering removes; with a
+spec's own rows, which link rows to rows that filtering removes; beside a
+key with `every_parent=True`, which could lose a parent's only row; with a
 `fixed=` pin of all `n` values (a single-value pin works); and a check
 that rejects nearly every row, so that more than fifty times `n` rows
 would be needed. Then the frame is the one `checks=False` gives, and a
