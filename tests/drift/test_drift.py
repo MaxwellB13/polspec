@@ -368,3 +368,55 @@ def test_drift_compares_a_domain_in_the_columns_own_dtype(column):
     widest type and failed for a Decimal or a millisecond column."""
     spec = TableSpec("T", {"c": column})
     assert drift(spec, generate(spec, 500, seed=1)).breaking == ()
+
+
+@pytest.mark.parametrize("rows", [2_000, 120_000])
+def test_a_frame_drifts_as_its_columns_do_each_alone(rows):
+    """However many rows, and so whether or not the columns are measured at
+    once: the same findings, in the order the columns are declared."""
+    declared = {
+        "region": ColSpec(pl.String, choices={"UK": 0.8, "US": 0.1, "EU": 0.1}),
+        "status": ColSpec(pl.Enum(["NEW", "PAID", "SHIPPED"])),
+        "size": ColSpec(pl.Int8, choices={1: 0.5, 2: 0.5}),
+        "total": ColSpec(pl.Float64, bounds=(0.0, 1_000.0)),
+        "spend": ColSpec(
+            pl.Float64,
+            bounds=(0.0, 100.0),
+            distribution="normal",
+            distribution_params={"mean": 50, "std": 10},
+        ),
+    }
+    held = TableSpec(
+        "Held",
+        {
+            "region": ColSpec(pl.String, choices=["UK", "FR", "US"]),
+            "status": ColSpec(pl.Enum(["PAID", "NEW"])),
+            "size": ColSpec(pl.Int8, choices=[1, 3]),
+            "total": ColSpec(pl.Float64, bounds=(-5.0, 2_000.0)),
+            "spend": ColSpec(pl.Float64, bounds=(0.0, 100.0)),
+        },
+    )
+    frame = generate(held, rows, seed=SEED)
+    whole = drift(TableSpec("Declared", declared), frame)
+    alone = [
+        finding
+        for name, column in declared.items()
+        for finding in drift(
+            TableSpec("Declared", {name: column}), frame.select(name)
+        ).findings
+    ]
+    assert list(whole.findings) == alone
+    assert {finding.columns[0] for finding in alone} == set(declared)
+
+
+def test_new_values_are_counted_by_row_and_sampled_as_first_met():
+    spec = TableSpec("T", {"s": ColSpec(pl.String, choices=["a", "b"])})
+    frame = pl.DataFrame({"s": ["a", "z", "y", None, "z", "x", "a"]})
+    for held in (frame, frame.cast(pl.Categorical), frame.cast(pl.Enum(list("abxyz")))):
+        (new,) = [
+            f
+            for f in drift(spec, held, max_samples=2).findings
+            if f.code == "new_values"
+        ]
+        assert new.details["count"] == 4
+        assert list(new.details["values"]) == ["z", "y"]

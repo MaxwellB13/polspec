@@ -488,6 +488,9 @@ fn chunk_size() -> usize {
 #[pymodule]
 fn _polspec(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ColumnPlan>()?;
+    // Whether this is a debug build, which `uv sync` leaves behind and which
+    // draws several times slower: the benchmarks refuse to measure one.
+    m.add("DEBUG_BUILD", cfg!(debug_assertions))?;
     m.add_function(wrap_pyfunction!(chunk_size, m)?)?;
     m.add_function(wrap_pyfunction!(composite_indices, m)?)?;
     m.add_function(wrap_pyfunction!(decimal_from_physical, m)?)?;

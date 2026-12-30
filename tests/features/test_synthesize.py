@@ -401,3 +401,26 @@ def test_return_spec_gives_the_spec_the_frame_was_generated_from():
     assert not inspect(profile(source), fake).passed
     assert spec["id"].bounds.max == 1_000
     assert synthesize(source, 1_000, seed=3).equals(fake)
+
+
+@pytest.mark.parametrize("rows", [40, 200])
+def test_a_small_frame_profiles_as_its_columns_do_each_alone(rows):
+    """Its shapes are fitted at once, and each is the one its column has."""
+    bell = {"distribution": "normal", "distribution_params": {"mean": 50, "std": 5}}
+    spec = TableSpec(
+        "T",
+        {
+            "kind": ColSpec(pl.Enum(["a", "b"])),
+            "score": ColSpec(pl.Float64, bounds=(0, 100), **bell),
+            "count": ColSpec(pl.Int64, bounds=(0, 100), **bell),
+            "on": ColSpec(pl.Date, bounds=(dt.date(2024, 1, 1), dt.date(2025, 1, 1))),
+        },
+    )
+    frame = generate(spec, rows, seed=4)
+    together = profile(frame).columns
+    assert list(together) == frame.columns
+    for name, column in together.items():
+        assert column == profile(frame.select(name)).columns[name], name
+    # Forty rows are too few to tell a shape from.
+    fitted = [n for n, c in together.items() if c.distribution is not None]
+    assert fitted == (["score", "count"] if rows == 200 else [])

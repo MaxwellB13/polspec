@@ -37,6 +37,10 @@ def test_the_stub_matches_the_module():
         node.name
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.ClassDef))
+    } | {
+        node.target.id
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
     }
     exported = {name for name in dir(_polspec) if not name.startswith("_")}
     assert declared == exported

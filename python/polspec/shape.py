@@ -47,6 +47,9 @@ from polspec.tablespec import TableSpec
 # enough that fitting a wide frame costs seconds, not minutes.
 SAMPLE = 20_000
 
+# The fewest values a shape is told from.
+FEWEST = 50
+
 # How much closer than uniform a candidate has to come before it is
 # declared. A shape that barely beats uniform is noise, and uniform is the
 # claim that promises least.
@@ -86,7 +89,7 @@ def fit(
     candidates are drawn through a `ColSpec` of `dtype` with them.
     """
     observed = values.cast(pl.Float64).drop_nulls()
-    if observed.len() < 50 or _fewer_than_three(observed):
+    if observed.len() < FEWEST or _fewer_than_three(observed):
         return None  # too little to tell one shape from another
     if observed.len() > SAMPLE:
         observed = observed.sample(SAMPLE, seed=seed)
@@ -197,19 +200,15 @@ def ks_distance(a: pl.Series, b: pl.Series) -> float:
     """The two-sample Kolmogorov-Smirnov distance: the widest gap between
     the two empirical distribution functions. Ties -- every value of an
     integer column is one -- are grouped, so a step is taken once."""
-    steps = (
-        pl.concat(
-            [
-                pl.DataFrame({"v": a, "fa": 1.0 / a.len(), "fb": 0.0}),
-                pl.DataFrame({"v": b, "fa": 0.0, "fb": 1.0 / b.len()}),
-            ]
-        )
-        .group_by("v")
-        .agg(pl.col("fa").sum(), pl.col("fb").sum())
-        .sort("v")
-        .select((pl.col("fa").cum_sum() - pl.col("fb").cum_sum()).abs().max())
-    )
-    return float(steps.item())
+    ours = pl.repeat(True, a.len(), eager=True)
+    theirs = pl.repeat(False, b.len(), eager=True)
+    steps = pl.DataFrame({"v": pl.concat([a, b]), "a": pl.concat([ours, theirs])})
+    of_a = pl.col("a").cum_sum()
+    of_b = pl.int_range(1, pl.len() + 1) - of_a
+    gap = (of_a / a.len() - of_b / b.len()).abs()
+    # Read at the last of each run of ties; the final row is one.
+    last = (pl.col("v") != pl.col("v").shift(-1)).fill_null(True)
+    return float(steps.sort("v").select(gap.filter(last).max()).item())
 
 
 def with_fit(column: ColSpec, fitted: Fit) -> ColSpec:

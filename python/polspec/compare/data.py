@@ -222,11 +222,11 @@ class Observed:
         if domain.values is not None and is_textual(values.dtype) == is_textual(
             declared.value_dtype
         ):
-            measured["outside"], measured["unseen"] = _against_domain(
-                values, domain, options.max_samples
-            )
+            against = _against_domain(values, domain, options.max_samples)
+            measured["outside"] = against.outside
+            measured["unseen"] = against.unseen
             if declared.weights is not None:
-                measured["counts"] = _domain_counts(values, domain)
+                measured["counts"] = against.counts
 
         if declared.format is not None and values.dtype in (pl.String, pl.Utf8):
             fmt = _lookup_format(declared.format)
@@ -258,27 +258,6 @@ def _physical_sample(values: pl.Series, declared: ColSpec) -> pl.Series | None:
     return physical(typed).cast(pl.Float64)
 
 
-def _domain_counts(values: pl.Series, domain: Domain) -> tuple[int, ...]:
-    """How often each of `domain`'s values occurs in `values`, in order;
-    compared as `_against_domain` compares them."""
-    declared_values = list(domain.values or ())
-    if is_textual(values.dtype):
-        observed = values.cast(pl.String)
-        declared = pl.Series(declared_values, dtype=pl.String, strict=False)
-    else:
-        observed = values
-        declared = pl.Series(declared_values, dtype=values.dtype, strict=False)
-    counts = frames.value_counts(observed)
-    seen = dict(
-        zip(
-            counts[frames.PLAIN].to_list(),
-            counts[frames.COUNT].to_list(),
-            strict=True,
-        )
-    )
-    return tuple(int(seen.get(value, 0)) for value in declared.to_list())
-
-
 def _extent_measurable(dtype: pl.DataType) -> bool:
     return dtype.is_numeric() or dtype.is_temporal()
 
@@ -291,32 +270,53 @@ def _lengths(values: pl.Series) -> pl.Series | None:
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _AgainstDomain:
+    """A column's values against its finite domain, as `Observed` holds them."""
+
+    outside: tuple[int, tuple[Any, ...]]
+    unseen: tuple[Any, ...]
+    counts: tuple[int, ...]
+
+
 def _against_domain(
     values: pl.Series, domain: Domain, max_samples: int
-) -> tuple[tuple[int, tuple[Any, ...]], tuple[Any, ...]]:
-    """Rows outside the finite `domain`, and declared values never seen.
+) -> _AgainstDomain:
+    """Rows outside the finite `domain`, declared values never seen, and how
+    often each declared value occurs, in order.
+
+    Each distinct value is counted once and everything is read off the
+    counts; the rows are read again only when some are outside, for the
+    first of them.
 
     Textual columns compare as the strings they hold, the same way
     validation and `Domain` do, so an Enum category and the String choice
     that spells it are one value.
     """
     declared_values = domain.values or ()
-    if is_textual(values.dtype):
-        observed = values.cast(pl.String)
-        declared = pl.Series(list(declared_values), dtype=pl.String, strict=False)
-    else:
-        observed = values
-        declared = pl.Series(list(declared_values), dtype=values.dtype, strict=False)
+    dtype = pl.String if is_textual(values.dtype) else values.dtype
+    declared = pl.Series(list(declared_values), dtype=dtype, strict=False)
     # The typed Series itself, not its values as a list: a list reaches
     # `is_in` at its widest type, which a Decimal or a millisecond column
     # does not compare against.
-    outside_mask = ~observed.is_in(declared.implode())
-    outside_values = observed.filter(outside_mask).unique(maintain_order=True)
-    outside = (int(outside_mask.sum()), tuple(outside_values.head(max_samples)))
-    present = set(observed.unique().to_list())
-    unseen = tuple(
-        raw
-        for raw, cmp in zip(declared_values, declared.to_list(), strict=True)
-        if cmp not in present
+    known = declared.implode()
+    # An Enum is counted by its categories and only then read as text.
+    counted = frames.value_counts(values)
+    distinct = counted[frames.PLAIN].cast(dtype)
+    seen = dict(zip(distinct.to_list(), counted[frames.COUNT].to_list(), strict=True))
+    outside_rows = int(counted[frames.COUNT].filter(~distinct.is_in(known)).sum())
+    samples: tuple[Any, ...] = ()
+    if outside_rows:
+        observed = values.cast(dtype)
+        outside_values = observed.filter(~observed.is_in(known))
+        samples = tuple(outside_values.unique(maintain_order=True).head(max_samples))
+    keys = declared.to_list()
+    return _AgainstDomain(
+        outside=(outside_rows, samples),
+        unseen=tuple(
+            raw
+            for raw, key in zip(declared_values, keys, strict=True)
+            if key not in seen
+        ),
+        counts=tuple(int(seen.get(key, 0)) for key in keys),
     )
-    return outside, unseen
