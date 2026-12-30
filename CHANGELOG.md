@@ -9,6 +9,19 @@ page promises; before 1.0, a minor version could break any of them.
 
 ## [Unreleased]
 
+### Performance
+
+- **`drift()` takes about a quarter of the time on a large frame** (a
+  million rows of eleven columns: 130 ms to 32). A column of
+  declared values was counted up to three times and is counted once, and the
+  columns of a frame past 100,000 rows are measured at once.
+- **`profile()` and `synthesize()` take about half the time on a small
+  frame** with several numbers or dates. Fitting a distribution costs the
+  same however few the rows, and those fits now run at once at any size, not
+  only past 50,000 rows. Findings and profiled specs are unchanged, but for
+  the thirteenth digit or so of a reported distribution distance, which is
+  now exact.
+
 ### Internal
 
 - CI runs the suite on macOS weekly and by hand, in a workflow of its own,
@@ -16,6 +29,9 @@ page promises; before 1.0, a minor version could break any of them.
   runner to give, which failed runs no test had failed and held up
   releases. The macOS wheels are built, and the Apple silicon one
   smoke-tested, on every release as before.
+- `bench.py` refuses to measure a debug build of the Rust extension, which a
+  `uv sync` leaves behind and which reads as a regression in every case, and
+  measures `drift()`.
 
 ## [2.4.0] - 2026-12-24
 

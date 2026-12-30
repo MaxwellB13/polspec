@@ -12,7 +12,9 @@ Internal: not part of the public API.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 
 import polars as pl
@@ -25,6 +27,7 @@ __all__ = [
     "column",
     "columns",
     "every",
+    "for_each",
     "fresh",
     "is_pattern",
     "pieces",
@@ -111,6 +114,19 @@ def every(values: pl.Series, holds: Callable[[pl.Expr], pl.Expr]) -> bool:
         )
     )
     return all(answers.row(0))
+
+
+def for_each[T](
+    names: Sequence[str], measure: Callable[[str], T], *, at_once: bool
+) -> list[T]:
+    """`measure` of each of a frame's columns, in the order named: `at_once`
+    on a pool of threads, since Polars releases the GIL while it works, and
+    otherwise one after another -- which is quicker for columns that take
+    less time than a thread takes to start."""
+    if not at_once or len(names) < 2:
+        return [measure(name) for name in names]
+    with ThreadPoolExecutor(max_workers=min(len(names), os.cpu_count() or 1)) as pool:
+        return list(pool.map(measure, names))
 
 
 def fresh(base: str, taken: Iterable[str]) -> str:

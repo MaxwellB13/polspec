@@ -649,6 +649,10 @@ def _profile_mixed(n: int) -> None:
     polspec.profile(_frame_of(Mixed11, n))
 
 
+def _drift_mixed(n: int) -> None:
+    polspec.drift(Mixed11, _frame_of(Mixed11, n))
+
+
 class LowText(FrameSpec):
     """Text of a few values, which profiles to an Enum."""
 
@@ -886,7 +890,8 @@ CASES: tuple[Case, ...] = (
     Case("validate_mixed11", "regression", (1_000_000,), _validate_mixed),
     Case("inspect_failing", "regression", (1_000_000,), _inspect_failing),
     Case("validate_small", "regression", (100,), _validate_small),
-    Case("profile_mixed11", "regression", (1_000_000,), _profile_mixed),
+    Case("profile_mixed11", "regression", (1_000, 1_000_000), _profile_mixed),
+    Case("drift_mixed11", "regression", (1_000, 1_000_000), _drift_mixed),
     Case("profile_uuid", "regression", (1_000_000,), _profile_uuid),
     Case("profile_low_text", "regression", (1_000_000,), _profile_of(LowText)),
     Case("profile_free_text", "regression", (1_000_000,), _profile_of(FreeText)),
@@ -1045,6 +1050,20 @@ def cargo_profile() -> dict[str, Any]:
     except (OSError, tomllib.TOMLDecodeError):
         return {}
     return manifest.get("profile", {}).get("release", {})
+
+
+def refuse_debug_build() -> None:
+    """Exits when the extension is a debug build, whose every generation case
+    would read as a regression of several times."""
+    from polspec import _polspec
+
+    # An extension from before 2.5 does not say.
+    if getattr(_polspec, "DEBUG_BUILD", False):
+        raise SystemExit(
+            "The Rust extension is a debug build (a `uv sync` or `uv run` leaves "
+            "one), several times slower than a release. Rebuild it first:\n"
+            "    uv run --no-sync maturin develop --release"
+        )
 
 
 def extension_fingerprint() -> dict[str, Any]:
@@ -1256,6 +1275,7 @@ def main() -> int:
         print(json.dumps(measure(BY_NAME[args.case], args.size, args.repeat)))
         return 0
 
+    refuse_debug_build()
     suite = "compare" if args.command == "compare" else args.suite
     names = select(suite, args.only)
     print(

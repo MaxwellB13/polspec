@@ -29,6 +29,7 @@ from typing import Any, TypedDict, Unpack
 
 import polars as pl
 
+from polspec import frames
 from polspec._options import options_from
 from polspec.compare.data import Observed
 from polspec.compare.fields import Pair, compare_column, compare_table
@@ -46,6 +47,10 @@ __all__ = [
     "diff",
     "drift",
 ]
+
+
+# Rows a frame needs before its columns are measured at once.
+AT_ONCE_ROWS = 100_000
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -338,6 +343,18 @@ def drift(
                     (name,),
                 )
             )
+    measured = [name for name in table.columns if name in present]
+    observed = dict(
+        zip(
+            measured,
+            frames.for_each(
+                measured,
+                lambda name: Observed.of(frame[name], table.columns[name], opts),
+                at_once=frame.height >= AT_ONCE_ROWS,
+            ),
+            strict=True,
+        )
+    )
     for name, declared in table.columns.items():
         if name not in present and declared.optional:
             continue  # it may be absent; nothing about it can be measured
@@ -353,13 +370,12 @@ def drift(
                 )
             )
             continue
-        observed = Observed.of(frame[name], declared, opts)
         findings.extend(
             compare_column(
                 Pair(
                     name,
                     declared,
-                    observed,
+                    observed[name],
                     opts,
                     overridden=overridden.get(name, frozenset()),
                 )

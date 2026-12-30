@@ -117,9 +117,17 @@ that. It sees most of what the whole column holds, and misses its rare
 values and extremes: bounds come from the sample, so a few real values may
 fall outside them. Profile the whole frame for a contract, and a sample to
 get started on a very large one. Columns are profiled in parallel from 50,000
-rows. `parse_text=True` reads text as numbers and dates first: a frame
+rows, and in a smaller frame when it has several numbers or dates to fit a
+distribution to. `parse_text=True` reads text as numbers and dates first: a frame
 whose numbers and dates arrive as text takes about four times as long
 to profile as the same frame typed.
+
+## Drift
+
+`drift()` reads a frame about as fast as validation does. The eleven-column
+frame takes 32 ms at a million rows and about 2 ms at a thousand, measured on
+2026-12-30 with the coming 2.5. Past 100,000 rows its columns are measured
+in parallel.
 
 ## Importing
 

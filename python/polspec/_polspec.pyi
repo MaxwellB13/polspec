@@ -8,6 +8,9 @@ from collections.abc import Mapping, Sequence
 
 import polars as pl
 
+DEBUG_BUILD: bool
+"""Whether the extension was built without optimisation."""
+
 class ColumnPlan:
     """One column's generation instructions, validated at construction.
 
