@@ -68,6 +68,7 @@ def _drift_options(args: argparse.Namespace) -> DriftOptions:
             "null_rate_tolerance",
             "frequency_tolerance",
             "distribution_tolerance",
+            "skew_tolerance",
             "max_samples",
         )
         if getattr(args, name) is not None

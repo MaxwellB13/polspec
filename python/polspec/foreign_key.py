@@ -9,6 +9,7 @@ Internal: not part of the public API.
 from __future__ import annotations
 
 import dataclasses
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -58,6 +59,15 @@ class ForeignKey:
         than there are parents; validation reports the parents with none
         (`childless_parent`). Not for a key into the spec's own rows.
         *Since 2.5.*
+    skew : float, optional
+        How unevenly the parents share the rows: the most popular parent's
+        rows, then the second's, fall as `1 / rank**skew`. 0, the default,
+        is even; at 1 the first has twice the second's and ten times the
+        tenth's. Which parents are popular is random. With `every_parent`,
+        it shares out the rows past each parent's first. `drift()` reports
+        data whose skew has moved (`skew_moved`); validation does not judge
+        it. Not for a unique column, nor a key into the spec's own rows.
+        *Since 2.5.*
 
     Notes
     -----
@@ -93,6 +103,7 @@ class ForeignKey:
     ref_columns: tuple[str, ...] = FILLED_IN
     name: str = FILLED_IN
     every_parent: bool = False
+    skew: float = 0.0
     # The spec the key points at, when it was declared against one or a
     # registry has resolved its name. Filled in, never passed.
     # Left out of the repr: it is the whole parent spec, and `references`
@@ -109,6 +120,7 @@ class ForeignKey:
             ref_columns: str | Sequence[str] | None = None,
             name: str | None = None,
             every_parent: bool = False,
+            skew: float = 0.0,
         ) -> None: ...
 
     def __post_init__(self) -> None:
@@ -167,11 +179,30 @@ class ForeignKey:
                 "spec's own rows: every row would need another pointing at it, "
                 "so none could come last. Leave it out, or reference another spec."
             )
+        given: Any = self.skew
+        if (
+            isinstance(given, bool)
+            or not isinstance(given, (int, float))
+            or not 0 <= given < math.inf
+        ):
+            raise SpecError(
+                "ForeignKey.skew must be a number from 0, an even share, up; "
+                f"got {given!r}"
+            )
+        object.__setattr__(self, "skew", float(given))
+        if self.skew and ref == "self":
+            raise SpecError(
+                f"ForeignKey {self.name!r} has a skew on a key into the spec's own "
+                "rows, which is drawn evenly. For a tree whose parents have "
+                "several children each, declare a Hierarchy and its branching."
+            )
 
     def __repr__(self) -> str:
         given = ["columns", "references", "ref_columns", "name"]
         if self.every_parent:
             given.append("every_parent")
+        if self.skew:
+            given.append("skew")
         return f"ForeignKey({', '.join(f'{n}={getattr(self, n)!r}' for n in given)})"
 
     def __eq__(self, other: object) -> bool:
@@ -183,6 +214,7 @@ class ForeignKey:
             and self.ref_columns == other.ref_columns
             and self.references == other.references
             and self.every_parent == other.every_parent
+            and self.skew == other.skew
         )
 
     def __hash__(self) -> int:
@@ -193,6 +225,7 @@ class ForeignKey:
                 self.ref_columns,
                 self.references,
                 self.every_parent,
+                self.skew,
             )
         )
 

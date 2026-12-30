@@ -365,7 +365,9 @@ def _drifting(tmp_path):
             ),
             "code": ColSpec(pl.String, choices=["x", "y"]),
             "small": ColSpec(pl.Int64),
+            "owner": ColSpec(pl.Int64),
         },
+        foreign_keys=[ForeignKey("owner", references="Owners", skew=0.8)],
     )
     frame = pl.DataFrame(
         {
@@ -381,6 +383,7 @@ def _drifting(tmp_path):
             "amount": rng.normal(1.0, 1.0, _ROWS),
             "code": [f"n{i % 12}" if i % 2 else "x" for i in range(_ROWS)],
             "small": pl.Series([1] * _ROWS, dtype=pl.Int32),
+            "owner": [i % 50 for i in range(_ROWS)],  # shared evenly
         }
     )
     spec_path, data = tmp_path / "feed.yaml", tmp_path / "feed.parquet"
@@ -411,6 +414,10 @@ _DRIFT_FLAGS = {
     "distribution_tolerance": (
         ["--distribution-tolerance", "0.9"],
         lambda r: ("distribution_moved", "amount") not in _found(r),
+    ),
+    "skew_tolerance": (
+        ["--skew-tolerance", "1"],
+        lambda r: ("skew_moved", "owner") not in _found(r),
     ),
     "unseen_values": (
         ["--no-unseen"],

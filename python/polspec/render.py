@@ -362,6 +362,7 @@ def _constraints_section(spec: TableSpec) -> list[str]:
                 f"- **{_code(fk.name)}**: {_code(list(fk.columns))} -> "
                 f"{_code(f'{target}.{list(fk.ref_columns)}')}"
                 + (", every parent at least once" if fk.every_parent else "")
+                + (f", skew {fk.skew:g}" if fk.skew else "")
             )
 
     if spec.polymorphic_keys:

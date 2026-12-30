@@ -583,6 +583,7 @@ FK_FIELDS: tuple[Field, ...] = (
     ),
     Field("name", omit_if=_default_fk),
     Field("every_parent", omit_if=_if_false),
+    Field("skew", omit_if=lambda v, obj: v == 0),
     # Bound at declaration from a spec object; a file only ever holds the name.
     Field("target", omit_if=lambda v, obj: True),
 )

@@ -51,6 +51,7 @@ from cases import (
     POLY_TREE,
     POLY_UNIQUE,
     SHARED,
+    SKEWED,
     STREAMED,
     STREAMED_PARENT,
     TABLE_CASES,
@@ -125,6 +126,9 @@ def _cases() -> dict[str, Callable[[], pl.DataFrame]]:
     for rows in (600, 70_000):
         cases[f"keyed/every_parent/{rows}"] = lambda n=rows: generate(
             SHARED, n, seed=31, references=references
+        )
+        cases[f"keyed/skew/{rows}"] = lambda n=rows: generate(
+            SKEWED, n, seed=31, references=references
         )
 
     folders = {"F": generate(KEYED_TREE_PARENT, 600, seed=37)}

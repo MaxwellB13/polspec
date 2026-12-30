@@ -22,7 +22,14 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-__all__ = ["binomial_p", "chi_square_p", "ks_p", "total_variation", "unseen_p"]
+__all__ = [
+    "binomial_p",
+    "chi_square_p",
+    "chi_square_tail",
+    "ks_p",
+    "total_variation",
+    "unseen_p",
+]
 
 # SciPy's tolerance for "as likely as the observed count" in the two-sided
 # binomial test: counts whose probability is within this relative margin of
@@ -131,6 +138,11 @@ def chi_square_p(observed: Sequence[int], expected_shares: Sequence[float]) -> f
             continue
         statistic += (count - expected) ** 2 / expected
         categories += 1
+    return chi_square_tail(statistic, categories)
+
+
+def chi_square_tail(statistic: float, categories: int) -> float:
+    """The p-value of Pearson's `statistic` over `categories` categories."""
     if categories < 2:
         return 1.0
     return _upper_gamma(categories / 2 - 0.5, statistic / 2)

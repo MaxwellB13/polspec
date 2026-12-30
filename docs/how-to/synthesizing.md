@@ -234,10 +234,16 @@ fake = polspec.synthesize_all(
 assert fake["Orders"]["buyer"].is_in(fake["Customers"]["id"].implode()).all()
 ```
 
-`profile_all` takes the same `keys=`, for the registry alone. A key keeps
-every child value a parent's. It keeps nothing else between the tables:
-how many orders a customer has, or how an order's total relates to its
-customer, is generated afresh. See
+`profile_all` takes the same `keys=`, for the registry alone.
+
+**What a key keeps.** Every child value is a parent's. A key polspec finds also
+keeps how unevenly parents share their children (*since 2.5*): where a few
+customers place most of the orders, a few fake customers do too. It is recorded as
+the key's [`skew`](constraints.md#a-few-parents-with-most-of-the-rows). A key you
+declare in `keys=` is used as you wrote it, so give it a `skew` if it needs one;
+`weights=False` finds none. Nothing else between the tables is kept: which
+customers those are, or how an order's total relates to its customer, is
+generated afresh. See
 [Known limitations](../explanation/limitations.md#synthesized-data-is-related-only-by-its-keys).
 
 ## From the command line

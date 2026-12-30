@@ -189,7 +189,10 @@ not assumed:
 | a composite key's repair | weights, distribution, null rate |
 
 A foreign key keeps its column's null rate, so a moved one — references
-gone missing — is still reported.
+gone missing — is still reported. So is its
+[`skew`](constraints.md#a-few-parents-with-most-of-the-rows), where it declares
+one: `drift()` works it out from how often two rows have the same parent, which
+chance alone does not raise, and needs no parent table.
 
 Each column is tested at `significance` on its own. A frame of a hundred
 columns, each tested once, expects a false alarm about one run in ten;
@@ -215,6 +218,7 @@ OrdersV1.drift(good, null_rate_tolerance=0.2)   # or one keyword at a time, not 
 | `null_rate_tolerance` | `0.05` | the smallest move of a null rate, an element null rate or a NaN share worth reporting (`null_rate_moved`, `nan_rate_moved`); absolute, not relative |
 | `frequency_tolerance` | `0.05` | the smallest move of a weighted column's frequencies worth reporting (`frequencies_moved`), as the total variation distance |
 | `distribution_tolerance` | `0.05` | the smallest move of a declared distribution worth reporting (`distribution_moved`), as the Kolmogorov-Smirnov distance |
+| `skew_tolerance` | `0.1` | the smallest move of a foreign key's `skew` worth reporting (`skew_moved`), as the difference between the two; *since 2.5* |
 | `unseen_values` | `True` | report declared values the data never holds and, at their declared share, would not miss by chance (`cardinality_moved`) |
 | `strict_dtypes` | `False` | the same switch as validation's, decided by the same function: a dtype that validates is no finding, and held strictly it is a breaking `dtype_changed` |
 | `max_samples` | `10` | how many offending values a finding's `details` carry |

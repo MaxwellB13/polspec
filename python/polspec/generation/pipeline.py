@@ -35,10 +35,11 @@ from polspec.generation.parents import (
     Parents,
     check_overlaps,
     check_shortfalls,
+    warn_overwritten,
     warn_unused,
 )
 from polspec.generation.pins import Pins, checked_pins
-from polspec.generation.window import Blocks, Call, check_every_parent
+from polspec.generation.window import Blocks, Call, check_shared_out
 from polspec.sizing import estimated_size
 from polspec.spec import ColSpec
 from polspec.tablespec import (
@@ -321,6 +322,7 @@ def _prepared(
     parents = Parents(spec, references)
     # Points at the line that called the verb: this frame, the verb's, its.
     warn_unused(spec, parents, stacklevel=3)
+    warn_overwritten(spec, parents, stacklevel=3)
     check_overlaps(spec, parents)
     call = Call(
         spec,
@@ -335,7 +337,7 @@ def _prepared(
     # A coverage set can hold more rows than were asked for, so what it can
     # share out is known only once it is built.
     if frame_rows and not call.cartesian:
-        check_every_parent(call)
+        check_shared_out(call)
     return call
 
 

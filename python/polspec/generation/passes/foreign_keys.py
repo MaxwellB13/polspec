@@ -124,18 +124,36 @@ def unique_parent_shortfall(
 
 @dataclass(frozen=True, slots=True)
 class SharedOut:
-    """A frame's rows shared out among a key's parents, every parent at least
-    one (`every_parent=True`): `starts` holds where each parent's children
-    start among the frame's ranks, and `seed` keys the permutation that gives
-    each row its rank. A row past the last parent's ranks is null."""
+    """A frame's rows shared out among a key's parents (`is_shared_out`):
+    `starts` holds where each parent's children start among the frame's
+    ranks, and `seed` keys the permutation that gives each row its rank. A row
+    past the last parent's ranks is null. With `keeps_nulls` there are none
+    past it, and the nulls the engine drew stay where they are."""
 
     starts: pl.Series
     rows: int
     seed: int
+    keeps_nulls: bool
 
     def picks(self, row_offset: int, n: int) -> pl.Series:
-        """The parent each of rows `[row_offset, row_offset + n)` takes."""
-        return child_parents(self.starts, self.rows, self.seed, row_offset, n)
+        """The parent each of rows `[row_offset, row_offset + n)` takes.
+
+        Keeping checks reads past the frame's rows: each stretch of as many
+        shares out the same counts, shuffled its own way."""
+        parts = []
+        while n > 0:
+            block, first = divmod(row_offset, self.rows)
+            count = min(n, self.rows - first)
+            seed = self.seed if block == 0 else pass_seed(self.seed, f"block:{block}")
+            parts.append(child_parents(self.starts, self.rows, seed, first, count))
+            row_offset, n = row_offset + count, n - count
+        return parts[0] if len(parts) == 1 else pl.concat(parts)
+
+
+def is_shared_out(fk: ForeignKey) -> bool:
+    """Whether `fk`'s rows are shared out by a count a parent, rather than
+    each drawing its own: a key that says how."""
+    return fk.every_parent or fk.skew > 0
 
 
 def shared_out(
@@ -148,9 +166,10 @@ def shared_out(
     """How `rows` rows are shared out among `fk`'s `parents` keys, or a
     `GenerationError` saying why every parent cannot have one.
 
-    The pass owns the column's nulls, at exactly its declared rate: a null
-    left where the engine drew it could be a parent's only row. So it
-    refuses nulls something else places."""
+    With `every_parent` the pass owns the column's nulls, at exactly its
+    declared rate: a null left where the engine drew it could be a parent's
+    only row. So it refuses nulls something else places. A skew alone asks
+    nothing of any one row, and leaves the nulls be."""
     says = f"ForeignKey '{fk.name}' has every_parent=True"
     local = [columns[c] for c in fk.columns]
     nullable = [c for c in fk.columns if columns[c].nullable]
@@ -159,6 +178,10 @@ def shared_out(
             f"ForeignKey '{fk.name}' cannot generate values: the referenced "
             f"parent has no non-null rows for columns {list(fk.ref_columns)}"
         )
+    counts_seed = pass_seed(seed, "children")
+    if not fk.every_parent:
+        starts = child_starts(parents, rows, counts_seed, each=False, skew=fk.skew)
+        return SharedOut(starts, rows, seed, keeps_nulls=True)
     if nullable and len(local) > 1:
         raise GenerationError(
             f"{says} over several columns, of which {nullable} are nullable: each "
@@ -189,8 +212,8 @@ def shared_out(
             f"exactly one row, but its parent holds {parents} key(s) for "
             f"{children} row(s) that hold one. Ask for as many rows as it has keys."
         )
-    starts = child_starts(parents, children, pass_seed(seed, "children"))
-    return SharedOut(starts, rows, seed)
+    starts = child_starts(parents, children, counts_seed, each=True, skew=fk.skew)
+    return SharedOut(starts, rows, seed, keeps_nulls=False)
 
 
 def apply_shared_out(
@@ -201,13 +224,18 @@ def apply_shared_out(
     *,
     row_offset: int,
 ) -> pl.DataFrame:
-    """`fk`'s columns written with the parent `shared` gives each row, nulls
-    included: a window onto the whole frame's."""
+    """`fk`'s columns written with the parent `shared` gives each row: a
+    window onto the whole frame's."""
     picks = shared.picks(row_offset, df.height)
-    return df.with_columns(
-        frames.plain(parent_keys[ref].gather(picks)).cast(df.schema[local]).alias(local)
-        for local, ref in zip(fk.columns, fk.ref_columns, strict=True)
-    )
+    written = []
+    for local, ref in zip(fk.columns, fk.ref_columns, strict=True):
+        values = frames.plain(parent_keys[ref].gather(picks)).cast(df.schema[local])
+        if shared.keeps_nulls and df[local].null_count():
+            present = pl.when(frames.column(local).is_not_null())
+            written.append(present.then(pl.lit(values)).alias(local))
+        else:
+            written.append(values.alias(local))
+    return df.with_columns(written)
 
 
 def apply_foreign_key(

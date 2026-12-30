@@ -33,7 +33,13 @@ from polspec.generation.passes.polymorphic import (
 from polspec.pass_order import hierarchy_keys, hierarchy_polymorphic, ranks_branches
 from polspec.tablespec import TableSpec, resolve_references
 
-__all__ = ["Parents", "check_overlaps", "check_shortfalls", "warn_unused"]
+__all__ = [
+    "Parents",
+    "check_overlaps",
+    "check_shortfalls",
+    "warn_overwritten",
+    "warn_unused",
+]
 
 
 class Parents:
@@ -129,6 +135,34 @@ def warn_unused(spec: TableSpec, parents: Parents, *, stacklevel: int) -> None:
         f"{spec.name} references: {sorted(parents.wanted)}.",
         stacklevel=stacklevel + 1,
     )
+
+
+def warn_overwritten(spec: TableSpec, parents: Parents, *, stacklevel: int) -> None:
+    """Warns of a rule with `choices` on a column a foreign key fills: the key
+    runs last and writes its parent's values, whatever the rule chose, so
+    `validate()` finds the rule broken.
+
+    Not refused, as a rule with `bounds` is: such a spec was accepted before
+    2.5, and holds for data that is only validated. A rule that chooses null
+    is kept, since the key leaves nulls be."""
+    in_tree = {fk.name for fk in hierarchy_keys(spec) if fk is not None}
+    for fk in spec.foreign_keys:
+        filled = fk.references == "self" or fk.references in parents.given
+        if fk.name in in_tree or not filled:
+            continue
+        for name in fk.columns:
+            if any(
+                value is not None
+                for rule in spec.columns[name].rules
+                for value in rule.choices or ()
+            ):
+                warnings.warn(
+                    f"{spec.name}: a rule on {name!r} chooses its values, and "
+                    f"ForeignKey {fk.name!r} then fills the column from its "
+                    "parent, so the rows the rule matches may break it. Drop "
+                    "the rule, or key a column of its own.",
+                    stacklevel=stacklevel + 1,
+                )
 
 
 def check_overlaps(spec: TableSpec, parents: Parents) -> None:

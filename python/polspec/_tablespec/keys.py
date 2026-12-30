@@ -39,6 +39,12 @@ def foreign_keys(spec: TableSpec) -> None:
             )
         seen[fk.name] = fk
         _key(spec, fk)
+        if fk.skew and any(spec.columns[name].unique for name in fk.columns):
+            raise SpecError(
+                f"ForeignKey {fk.name!r} on {spec.name!r} has a skew on a unique "
+                "column: no parent there has more than one row, so none has more "
+                "than another. Drop one of the two."
+            )
         for name in fk.columns:
             if any(rule.bounds is not None for rule in spec.columns[name].rules):
                 raise SpecError(

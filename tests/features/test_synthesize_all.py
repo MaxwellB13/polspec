@@ -7,7 +7,16 @@ from pathlib import Path
 import polars as pl
 import polspec
 import pytest
-from polspec import ForeignKey, GenerationError
+from polspec import (
+    ColSpec,
+    ForeignKey,
+    GenerationError,
+    TableSpec,
+    drift,
+    generate,
+    profile_all,
+    synthesize_all,
+)
 
 DOCS_DATA = Path(__file__).resolve().parents[2] / "docs" / "data" / "shop"
 
@@ -155,3 +164,72 @@ def test_without_return_registry_the_frames_alone_come_back_as_before():
     with_it, _ = polspec.synthesize_all(shop, scale=0.5, seed=4, return_registry=True)
     assert isinstance(alone, dict)
     assert all(alone[name].equals(with_it[name]) for name in alone)
+
+
+# ---------------------------------------------------------------------------
+# how unevenly parents share their children
+# ---------------------------------------------------------------------------
+
+
+def _shop(skew: float, orders: int = 20_000) -> dict[str, pl.DataFrame]:
+    """400 customers, and orders shared among them by `skew`."""
+    shares = [k**-skew for k in range(1, 401)]
+    whole = sum(shares)
+    counts = [round(orders * share / whole) for share in shares]
+    keys = [k for k, count in enumerate(counts, 1) for _ in range(count)]
+    return {
+        "Customers": pl.DataFrame({"id": range(1, 401)}),
+        "Orders": pl.DataFrame({"id": range(1, len(keys) + 1), "customer_id": keys}),
+    }
+
+
+def _busiest(frame: pl.DataFrame) -> list[int]:
+    return frame["customer_id"].unique_counts().sort(descending=True).to_list()[:3]
+
+
+@pytest.mark.parametrize("skew", [0.5, 1.0, 1.8])
+def test_a_keys_skew_is_found_and_kept(skew):
+    real = _shop(skew)
+    fake, registry = synthesize_all(real, seed=1, return_registry=True)
+    (key,) = registry["Orders"].foreign_keys
+    assert key.skew == pytest.approx(skew, abs=0.03)
+    assert _busiest(fake["Orders"]) == pytest.approx(_busiest(real["Orders"]), rel=0.15)
+    assert drift(registry["Orders"], real["Orders"]).by_code("skew_moved") == ()
+    registry.validate_all(fake)
+
+
+def test_an_even_share_and_chance_are_no_skew():
+    even = {**_shop(0)}
+    assert profile_all(even)["Orders"].foreign_keys[0].skew == 0
+    # Drawn at random: some customers have three times another's.
+    parent = TableSpec("Customers", {"id": ColSpec(pl.Int64, unique=True)})
+    child = TableSpec(
+        "Orders",
+        {"id": ColSpec(pl.Int64, unique=True), "customer_id": ColSpec(pl.Int64)},
+        foreign_keys=[
+            ForeignKey("customer_id", references="Customers", ref_columns="id")
+        ],
+    )
+    for seed in range(5):
+        customers = generate(parent, 300, seed=seed)
+        known = {"Customers": customers}
+        orders = generate(child, 3_000, seed=seed, references=known)
+        found = profile_all({**known, "Orders": orders})["Orders"]
+        assert found.foreign_keys[0].skew == 0
+
+
+def test_a_skew_is_not_looked_for_where_it_was_not_asked():
+    real = _shop(1.0)
+    for spec in (
+        profile_all(real, describe=True)["Orders"],
+        profile_all(real, weights=False)["Orders"],
+        profile_all(
+            real,
+            keys={
+                "Orders": [
+                    ForeignKey("customer_id", references="Customers", ref_columns="id")
+                ]
+            },
+        )["Orders"],
+    ):
+        assert spec.foreign_keys[0].skew == 0
