@@ -193,6 +193,8 @@ TABLE_FIELDS: dict[type, dict[str, tuple[TableSpec, TableSpec]]] = {
         "when": (_ruled(), _ruled(when=col("a") > 6)),
         "choices": (_ruled(), _ruled(choices=(1, 3))),
         "weights": (_ruled(), _ruled(choices={1: 1.0, 3: 3.0})),
+        "bounds": (_ruled(), _ruled(choices=None, bounds=(1, 3))),
+        "nullable": (_ruled(), _ruled(nullable=False)),
     },
     ForeignKey: {
         "columns": (_keyed(), _keyed(columns="parent2")),

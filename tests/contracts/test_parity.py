@@ -26,6 +26,7 @@ import yaml
 from field_examples import COLUMN_FIELDS, TABLE_FIELDS, with_column
 from polspec import (
     Check,
+    ColRule,
     ColSpec,
     DriftOptions,
     ForeignKey,
@@ -122,7 +123,7 @@ def _type_checking_init(cls: type) -> ast.FunctionDef:
 
 @pytest.mark.parametrize(
     "cls",
-    [ColSpec, Check, ForeignKey, PolymorphicKey, TableSpec],
+    [ColSpec, ColRule, Check, ForeignKey, PolymorphicKey, TableSpec],
     ids=lambda c: c.__name__,
 )
 def test_the_declared_constructor_matches_the_fields(cls):

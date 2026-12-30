@@ -125,12 +125,14 @@ def read_decimal_choices(spec: colspec_module.ColSpec) -> None:
 
     if spec.choices is not None:
         object.__setattr__(spec, "choices", read(spec.choices))
-    if any(any(isinstance(c, str) for c in rule.choices) for rule in spec.rules):
+    if any(any(isinstance(c, str) for c in rule.choices or ()) for rule in spec.rules):
         object.__setattr__(
             spec,
             "rules",
             tuple(
                 dataclasses.replace(rule, choices=read(rule.choices))
+                if rule.choices is not None
+                else rule
                 for rule in spec.rules
             ),
         )
@@ -208,7 +210,7 @@ def validate_choices_against_domain(spec: colspec_module.ColSpec) -> None:
     declaration time rather than at generation. A rule's `None` writes a
     null, which no domain of values has a say in: only `nullable` does.
     """
-    if not spec.nullable and any(None in rule.choices for rule in spec.rules):
+    if not spec.nullable and any(rule.writes_nulls for rule in spec.rules):
         raise SpecError(
             "ColRule.choices holds None, which writes a null, but the column "
             "is not nullable. Declare nullable=True, or leave None out."
@@ -248,6 +250,6 @@ def reject_choices(spec: colspec_module.ColSpec, offends, complaint: str) -> Non
         if offending:
             raise SpecError(f"ColSpec.choices {offending} {complaint}")
     for rule in spec.rules:
-        offending = [c for c in rule.choices if c is not None and offends(c)]
+        offending = [c for c in rule.choices or () if c is not None and offends(c)]
         if offending:
             raise SpecError(f"ColRule.choices {offending} {complaint}")

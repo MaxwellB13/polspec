@@ -40,6 +40,15 @@ def foreign_keys(spec: TableSpec) -> None:
             )
         seen[fk.name] = fk
         _key(spec, fk)
+        for name in fk.columns:
+            if any(rule.bounds is not None for rule in spec.columns[name].rules):
+                raise SpecError(
+                    f"ForeignKey {fk.name!r} on {spec.name!r} keys {name!r}, "
+                    "which has a rule with bounds: the key writes the parent's "
+                    "values, whatever the rule asks. Drop one of the two; a rule "
+                    "with choices=[None] or nullable=False can stay, since the "
+                    "key keeps to where the nulls are."
+                )
 
 
 def _key(spec: TableSpec, fk: ForeignKey) -> None:

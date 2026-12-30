@@ -454,6 +454,16 @@ def specs(
             cols[target] = dataclasses.replace(
                 cols[target], rules=(ColRule(when=col("flag"), choices=chosen),)
             )
+    if draw(st.booleans()):
+        # A rule that gives a range, a value where one must be, or both.
+        ruleable = [n for n, c in cols.items() if n != "flag" and _takes_a_said(c)]
+        if ruleable:
+            target = draw(st.sampled_from(ruleable))
+            said = draw(st.sampled_from(_said(cols[target])))
+            cols["flag"] = ColSpec(pl.Boolean)
+            cols[target] = dataclasses.replace(
+                cols[target], rules=(ColRule(when=col("flag"), **said),)
+            )
     checks = [
         check
         for name, column in cols.items()
@@ -466,6 +476,32 @@ def specs(
     return TableSpec(
         name, cols, checks=checks, order_by=order_by, descending=descending
     )
+
+
+def _takes_a_said(column: ColSpec) -> bool:
+    """A column a rule without choices may go on, with something to say."""
+    return (
+        not (column.unique or column.rules or column.dtype.is_nested())
+        and not isinstance(column.dtype, pl.Map)
+        and column.dtype != pl.Null
+        and bool(_said(column))
+    )
+
+
+def _said(column: ColSpec) -> list[dict]:
+    """What a rule on `column` may say beside `when`: each end of its bounds
+    alone, and as the one value allowed; and that there is a value."""
+    said: list[dict] = []
+    bounds = column.bounds
+    # Not a Float16: its end need not be a half, and then allows no value.
+    if bounds is not None and column.choices is None and column.dtype != pl.Float16:
+        ends = [e for e in (bounds.min, bounds.max) if e is not None]
+        said += [{"bounds": (end, end)} for end in ends]
+        if bounds.min is not None:
+            said.append({"bounds": (bounds.min, None)})
+    if column.nullable:
+        said += [{**one, "nullable": False} for one in [*said, {}]]
+    return said
 
 
 def _sortable(column: ColSpec) -> bool:
@@ -815,6 +851,11 @@ def test_the_spec_strategy_reaches_rules_and_checks():
     def record(spec: TableSpec) -> None:
         if any(c.rules for c in spec.columns.values()):
             seen.add("rules")
+        for rule in (r for c in spec.columns.values() for r in c.rules):
+            if rule.bounds is not None:
+                seen.add("rule_bounds")
+            if not rule.nullable:
+                seen.add("rule_presence")
         if spec.order_by:
             seen.add("order_by" if len(spec.order_by) == 1 else "order_by_two")
             if any(spec.descending):
@@ -828,6 +869,7 @@ def test_the_spec_strategy_reaches_rules_and_checks():
     record()
     reached = {"rules", "checks", "date", "datetime", "time", "timedelta"}
     reached |= {"order_by", "order_by_two", "descending"}
+    reached |= {"rule_bounds", "rule_presence"}
     assert reached <= seen, sorted(reached - seen)
 
 

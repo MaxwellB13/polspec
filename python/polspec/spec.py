@@ -343,6 +343,7 @@ class ColSpec:
         text.validate_text_format(self)
         ranges.validate_bounds_dtype_support(self)
         ranges.validate_bounds_fit_dtype(self)
+        ranges.normalize_rule_bounds(self)
         choices.validate_weights(self)
         choices.validate_choices_against_domain(self)
         basics.validate_unique_is_generatable(self)

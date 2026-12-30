@@ -80,6 +80,8 @@ too. *Added in 1.2.*
 | `when` | A predicate — see [Predicates](#predicates) |
 | `choices` | A list of values |
 | `weights` | A list of numbers, one per choice |
+| `bounds` | `[min, max]`; an open end is `null`; *added in 2.5* |
+| `nullable` | `false`, when a matching row always holds a value; *added in 2.5* |
 
 ### A check or validator
 

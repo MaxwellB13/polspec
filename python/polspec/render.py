@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from polspec.catspec import CatSpec
     from polspec.compare import DriftFinding, DriftReport
     from polspec.foreign_key import ForeignKey
+    from polspec.rules import ColRule
     from polspec.spec import ColSpec
 
 __all__ = [
@@ -73,6 +74,18 @@ def _code(value: object) -> str:
     # either end would merge with the fence: a space keeps both apart.
     padded = text[0] in "` " or text[-1] in "` "
     return f"{fence} {text} {fence}" if padded else f"{fence}{text}{fence}"
+
+
+def _rule_says(rule: ColRule) -> str:
+    """What `rule` holds the rows it matches to."""
+    said = []
+    if rule.choices is not None:
+        said.append(f"Choices: {_code(list(rule.choices))}")
+    if rule.bounds is not None:
+        said.append(f"Bounds: {_code(rule.bounds)}")
+    if not rule.nullable:
+        said.append("never null")
+    return ", ".join(said)
 
 
 def _describe_dtype(dtype: pl.DataType) -> str:
@@ -369,7 +382,7 @@ def _constraints_section(spec: TableSpec) -> list[str]:
         for name, column in columns_with_rules:
             lines.append(f"- **Column {_code(name)}**:")
             lines.extend(
-                f"  {index}. When {_code(rule.when)} -> Choices: {_code(list(rule.choices))}"
+                f"  {index}. When {_code(rule.when)} -> {_rule_says(rule)}"
                 for index, rule in enumerate(column.rules, 1)
             )
 

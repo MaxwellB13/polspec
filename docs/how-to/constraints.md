@@ -51,7 +51,10 @@ predicate has no truth value. Compare two structurally with `Pred.equals`.
 
 ## Conditional values — `ColRule`
 
-A rule overwrites a column on the rows where its condition matches.
+A rule says what a column holds on the rows where its condition matches: one of
+some [`choices`](#conditional-values-colrule), a value within
+[`bounds`](#conditional-ranges-and-presence), or simply
+[a value](#conditional-ranges-and-presence).
 
 ```python
 from polspec import ColRule, col
@@ -129,7 +132,44 @@ class Tickets(FrameSpec):
 
 Every open ticket is generated with no closing date, and `validate()` reports
 one that has a date. The column must be `nullable`. The rule is one-way: a
-closed ticket with no date still validates, since the column allows nulls.
+closed ticket with no date still validates, since the column allows nulls. The
+next section closes that gap.
+
+### Conditional ranges and presence
+
+*Since 2.5.* A rule can also give `bounds`, for a numeric or temporal column,
+and say with `nullable=False` that a matching row always holds a value:
+
+```python
+class Payments(FrameSpec):
+    kind = ColSpec(pl.Enum(["sale", "refund", "void"]))
+    amount = ColSpec(
+        pl.Int64,
+        bounds=(-500, 500),
+        nullable=True,
+        rules=[
+            ColRule(when=col("kind") == "refund", bounds=(None, -1), nullable=False),
+            ColRule(when=col("kind") == "sale", bounds=(1, None), nullable=False),
+            ColRule(when=col("kind") == "void", choices=[None]),
+        ],
+    )
+```
+
+A refund is between -500 and -1, a sale between 1 and 500, both always have an
+amount, and a void never has one. `generate()` produces exactly that and
+`validate()` reports anything else.
+
+- **Bounds** are inclusive and lie within the column's own, which every row is
+  still held to. An open end (`None`) is the column's. Values are drawn evenly
+  between them, whatever the column's `distribution`.
+- **`nullable=False` on its own** leaves a value that is there and draws one
+  where there is none, as the column declares: its format, weights,
+  distribution and all.
+- **A rule gives `choices` or `bounds`**, not both. `nullable=False` goes with
+  either.
+- **On a foreign-key column**, a rule can say which rows have a key
+  (`nullable=False`) and which have none (`choices=[None]`). One with `bounds`
+  is refused, since the key's value is its parent's.
 
 ## Single-column predicates — `validators`
 
@@ -299,7 +339,7 @@ TooTight.generate(300, seed=1)
 # Widen one of the columns, or generate fewer rows.
 ```
 
-A member column may not also carry `rules`: a rule assigns from a fixed set,
+A member column may not also carry `rules`: a rule assigns values of its own,
 which is how two rows come to share a combination, and the repair would
 overwrite what the rule put there. Declare one or the other.
 

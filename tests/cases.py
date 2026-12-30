@@ -321,6 +321,29 @@ TABLE_CASES: dict[str, TableSpec] = {
             ),
         },
     ),
+    "rules_ranged": TableSpec(
+        "RR",
+        {
+            "k": ColSpec(pl.Enum(["a", "b", "c"])),
+            "v": ColSpec(
+                pl.Int64,
+                bounds=(-500, 500),
+                nullable=True,
+                null_probability=0.3,
+                rules=[
+                    ColRule(when=col("k") == "a", bounds=(None, -1)),
+                    ColRule(when=col("k") == "b", nullable=False),
+                ],
+            ),
+            "s": ColSpec(
+                pl.String,
+                format="email",
+                nullable=True,
+                null_probability=0.5,
+                rules=[ColRule(when=col("k") == "c", nullable=False)],
+            ),
+        },
+    ),
     "self_key": TableSpec(
         "N",
         {

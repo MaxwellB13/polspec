@@ -8,11 +8,14 @@ Internal: not part of the public API.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
 
 from polspec._removed import refuse_keyword
+from polspec.bound import Bound, coerce_bound, is_pair
 from polspec.dtypes import typed_values
 from polspec.errors import SpecError
 from polspec.expr import Pred, root_names
@@ -51,14 +54,35 @@ def reject_duplicate_choices(
 
 @dataclass(frozen=True, slots=True, eq=False, kw_only=True)
 class ColRule:
-    """Restricts a column's generated values on rows where `when` matches.
+    """Restricts a column's values on rows where `when` matches.
 
-    Applied as a pass over the generated frame: rows where `when` matches get
-    a value resampled uniformly (or according to `weights`) from `choices`
-    instead of whatever was freely generated for them. Multiple rules on the
-    *same* column are checked in declaration order, first match wins (like
-    SQL CASE/WHEN).
+    Generation gives those rows a value the rule allows, in place of
+    whatever was freely generated for them, and validation reports one that
+    holds any other. Multiple rules on the *same* column are checked in
+    declaration order, first match wins (like SQL CASE/WHEN).
 
+    A rule gives `choices` or `bounds`, not both; `nullable=False` goes beside
+    either, or stands on its own.
+
+    Parameters
+    ----------
+    when : Pred
+        The condition, built with `polspec.col()`.
+    choices : Sequence | dict, optional
+        The values a matching row may hold, each as likely, or
+        `{value: weight}`. A `None` among them writes a null.
+    bounds : tuple | Bound, optional
+        The inclusive `(min, max)` a matching row's value lies in, drawn
+        evenly between them, for a numeric or temporal column. An end given
+        as None is the column's own. *Since 2.5.*
+    nullable : bool, optional
+        False says a matching row always holds a value. By default a rule
+        leaves alone the nulls a nullable column has. On its own, a matching
+        row that would be null is drawn as the column declares, and one that
+        holds a value keeps it. *Since 2.5.*
+
+    Notes
+    -----
     `when` is evaluated against the frame as it stands when the rule runs,
     and the passes run in dependency order: a rule keyed on a column that
     another rule or a foreign key rewrites sees the rewritten values -- the
@@ -83,12 +107,36 @@ class ColRule:
     >>> frame = generate(spec, 1_000, seed=1)
     >>> frame.filter(pl.col("region") == "UK")["carrier"].unique().to_list()
     ['RoyalMail']
+    >>> refunds = TableSpec("Payments", {
+    ...     "kind": ColSpec(pl.Enum(["sale", "refund"])),
+    ...     "amount": ColSpec(pl.Int64, bounds=(-500, 500), rules=[
+    ...         ColRule(when=col("kind") == "refund", bounds=(None, -1)),
+    ...     ]),
+    ... })
+    >>> frame = generate(refunds, 1_000, seed=1)
+    >>> bool((frame.filter(pl.col("kind") == "refund")["amount"] < 0).all())
+    True
     """
 
+    # Annotated with what a constructed ColRule holds; what the constructor
+    # accepts is spelled out in the `__init__` below.
     when: Pred
-    choices: tuple
+    choices: tuple[Any, ...] | None = None
+    bounds: Bound[Any] | None = None
+    nullable: bool = True
     # Read as `weights`; declared through `choices={value: weight}`.
     _weights: tuple[float, ...] | None = None
+
+    if TYPE_CHECKING:
+
+        def __init__(
+            self,
+            *,
+            when: Pred,
+            choices: Sequence[Any] | Mapping[Any, float] | None = None,
+            bounds: Bound[Any] | tuple[Any, Any] | list[Any] | None = None,
+            nullable: bool = True,
+        ) -> None: ...
 
     @property
     def weights(self) -> tuple[float, ...] | None:
@@ -112,24 +160,71 @@ class ColRule:
             raise SpecError(
                 f"ColRule.when must reference at least one column, got {self.when!r}"
             )
-        if isinstance(self.choices, dict):
-            object.__setattr__(
-                self, "_weights", tuple(float(w) for w in self.choices.values())
+        if not isinstance(self.nullable, bool):
+            raise SpecError(
+                f"ColRule.nullable must be True or False, got {self.nullable!r}"
             )
-            object.__setattr__(self, "choices", tuple(self.choices.keys()))
+        self._normalize_bounds()
+        if self.choices is None:
+            if self._weights is not None:
+                raise SpecError("ColRule weights need choices to weigh")
+            if self.bounds is None and self.nullable:
+                raise SpecError(
+                    "ColRule says nothing about the rows it matches. Give it "
+                    "choices=, bounds= or nullable=False."
+                )
+            return
+        if self.bounds is not None:
+            raise SpecError(
+                "ColRule takes choices or bounds, not both: choices are the "
+                "whole of what a matching row may hold. Leave out the ones "
+                "outside the bounds, and drop bounds."
+            )
+        self._normalize_choices(self.choices)
+
+    def _normalize_bounds(self) -> None:
+        raw: Any = self.bounds
+        if raw is None or isinstance(raw, Bound):
+            ends = raw
+        elif is_pair(raw):
+            # Text -- a date or a Decimal, as a spec file holds one -- is
+            # read by the column, which knows its type.
+            text = any(isinstance(end, str) for end in raw)
+            ends = tuple(raw) if text else coerce_bound(raw)
         else:
-            object.__setattr__(self, "choices", tuple(self.choices))
+            raise SpecError(f"ColRule.bounds must be a (min, max) pair, got {raw!r}")
+        if isinstance(ends, Bound) and ends.is_open_both:
+            raise SpecError(
+                "ColRule.bounds has two open ends, which constrain nothing. "
+                "Give at least one."
+            )
+        object.__setattr__(self, "bounds", ends)
+
+    def _normalize_choices(self, choices: Any) -> None:
+        if isinstance(choices, dict):
+            object.__setattr__(
+                self, "_weights", tuple(float(w) for w in choices.values())
+            )
+            choices = tuple(choices.keys())
+        else:
+            choices = tuple(choices)
             if self.weights is not None:
                 object.__setattr__(
                     self, "_weights", tuple(float(w) for w in self.weights)
                 )
-        if not self.choices:
+        object.__setattr__(self, "choices", choices)
+        if not choices:
             raise SpecError("ColRule.choices must not be empty")
-        reject_duplicate_choices(self.choices, "ColRule.choices")
+        if not self.nullable and None in choices:
+            raise SpecError(
+                "ColRule.choices holds None, which writes a null, and "
+                "nullable=False says a matching row holds none. Drop one."
+            )
+        reject_duplicate_choices(choices, "ColRule.choices")
         if self.weights is not None:
-            if len(self.weights) != len(self.choices):
+            if len(self.weights) != len(choices):
                 raise SpecError(
-                    f"Length of weights ({len(self.weights)}) must match length of choices ({len(self.choices)})"
+                    f"Length of weights ({len(self.weights)}) must match length of choices ({len(choices)})"
                 )
             if any(w < 0 for w in self.weights):
                 raise SpecError("Weights must all be non-negative")
@@ -144,20 +239,35 @@ class ColRule:
             self.when.equals(other.when)
             and self.choices == other.choices
             and self.weights == other.weights
+            and self.bounds == other.bounds
+            and self.nullable == other.nullable
         )
 
     def __hash__(self) -> int:
-        return hash((self.when, self.choices, self.weights))
+        return hash((self.when, self.choices, self.weights, self.bounds, self.nullable))
+
+    @property
+    def writes_nulls(self) -> bool:
+        """Whether `None` is among the choices."""
+        return self.choices is not None and None in self.choices
 
     def __repr__(self) -> str:
         """`ColRule(when=..., choices=...)`, weighted choices each beside its
         weight -- the spelling that declares it."""
-        if self.weights is None:
-            shown = repr(list(self.choices))
-        else:
+        said = [f"when={self.when!r}"]
+        if self.choices is not None and self.weights is not None:
             pairs = zip(self.choices, self.weights, strict=True)
-            shown = "{" + ", ".join(f"{v!r}: {w!r}" for v, w in pairs) + "}"
-        return f"ColRule(when={self.when!r}, choices={shown})"
+            shown = ", ".join(f"{v!r}: {w!r}" for v, w in pairs)
+            said.append(f"choices={{{shown}}}")
+        elif self.choices is not None:
+            said.append(f"choices={list(self.choices)!r}")
+        if self.bounds is not None:
+            ends = self.bounds
+            low, high = (ends.min, ends.max) if isinstance(ends, Bound) else ends
+            said.append(f"bounds=({low!r}, {high!r})")
+        if not self.nullable:
+            said.append("nullable=False")
+        return f"ColRule({', '.join(said)})"
 
 
 refuse_keyword(ColRule, "weights", "choices={value: weight}")
