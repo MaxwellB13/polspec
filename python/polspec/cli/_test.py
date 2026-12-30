@@ -65,7 +65,7 @@ def _skip_reasons(spec_cls: type[FrameSpec]) -> tuple[dict[str, bool], list[str]
             "cannot be made to satisfy"
         )
 
-    # A pattern is generated from since 1.4; only one out of the generator's
+    # A pattern is generated from; only one out of the generator's
     # reach leaves text its validation refuses.
     unreachable = {
         name: reason

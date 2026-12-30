@@ -1,4 +1,4 @@
-"""`polspec schema infer` and `polspec schema new`."""
+"""`polspec schema infer`, `new`, `render` and `convert`."""
 
 from __future__ import annotations
 
@@ -13,12 +13,15 @@ from polspec.cli._sources import _declared_keys, _refuse_related_flags, _tables
 from polspec.cli._specs import (
     _class_name_from,
     _maybe_format,
+    _registry_from,
     _require_identifier,
     _write_registry,
 )
 from polspec.errors import CliError, PolspecError
+from polspec.registry import Registry, is_registry_file
 from polspec.related import profile_all
-from polspec.serialization import registry_to_yaml, to_yaml
+from polspec.render import to_markdown, to_mermaid
+from polspec.serialization import registry_to_yaml, to_python, to_yaml
 
 
 def _cmd_schema_infer(args: argparse.Namespace) -> int:
@@ -127,4 +130,93 @@ def _cmd_schema_new(args: argparse.Namespace) -> int:
     output.write_text(_NEW_SPEC_TEMPLATE.format(name=args.name), encoding="utf-8")
     _maybe_format(output)
     print(f"Wrote a starter FrameSpec to {output}")
+    return 0
+
+
+def _picked(registry: Registry, class_name: str | None, source: Path) -> Registry:
+    """`registry`, or the one spec of it `--class` names."""
+    if class_name is None:
+        return registry
+    if class_name not in registry.names:
+        raise CliError(
+            f"no spec {class_name!r} in {source} (found: {', '.join(registry.names)})"
+        )
+    return Registry(registry[class_name])
+
+
+def _cmd_schema_render(args: argparse.Namespace) -> int:
+    """The specs under a source as a data dictionary or a diagram."""
+    source = _existing(args.source, what="file or directory")
+    if args.mermaid and args.choices is not None:
+        raise CliError("--choices is how --markdown lists choices; drop --mermaid")
+    registry = _picked(_registry_from(source), args.cls, source)
+    if args.mermaid:
+        # One alone draws as `to_mermaid` does, several with the keys between.
+        specs = registry.specs
+        text = to_mermaid(specs[0]) if len(specs) == 1 else registry.to_mermaid()
+    else:
+        mode = args.choices or "summary"
+        text = "\n".join(to_markdown(spec, choices=mode) for spec in registry.specs)
+    if args.output == "-":
+        _print_document(text)
+        return 0
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text, encoding="utf-8")
+    print(f"Rendered {len(registry.names)} spec(s) from {source} -> {output}")
+    return 0
+
+
+def _print_document(text: str) -> None:
+    """`text` on stdout as UTF-8, whatever the console's own encoding: a
+    choice may hold a character that Windows' cannot."""
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is None:
+        sys.stdout.write(text)
+        return
+    sys.stdout.flush()
+    buffer.write(text.encode("utf-8"))
+    buffer.flush()
+
+
+_SPEC_SUFFIXES = (".yaml", ".yml", ".py")
+
+
+def _cmd_schema_convert(args: argparse.Namespace) -> int:
+    """A spec or a registry written in the other language: YAML or Python."""
+    source = _existing(args.source, what="file or directory")
+    output = Path(args.output)
+    printed = args.output == "-"
+    if not printed:
+        if output.suffix.lower() not in _SPEC_SUFFIXES:
+            raise CliError(
+                f"don't know how to write a spec as {output.suffix!r} ({output}). "
+                f"Expected {', '.join(_SPEC_SUFFIXES)}, or '-' to print YAML"
+            )
+        if output.exists() and output.samefile(source):
+            raise CliError(f"{output} is the source; write to another file")
+    registry = _picked(_registry_from(source), args.cls, source)
+    # One spec is a spec file, unless it came from a registry file as a whole.
+    whole = args.cls is None and (
+        len(registry.names) > 1
+        or (
+            source.is_file()
+            and source.suffix.lower() != ".py"
+            and is_registry_file(source)
+        )
+    )
+    spec = registry.specs[0]
+    if printed:
+        with _warnings_printed():
+            text = registry_to_yaml(registry) if whole else to_yaml(spec)
+        _print_document(text)
+        return 0
+    if whole:
+        _write_registry(registry, output)
+    else:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with _warnings_printed():
+            (to_python if output.suffix.lower() == ".py" else to_yaml)(spec, output)
+        _maybe_format(output)
+    print(f"Converted {len(registry.names)} spec(s) from {source} -> {output}")
     return 0

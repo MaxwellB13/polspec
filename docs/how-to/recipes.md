@@ -1,7 +1,7 @@
 # Recipes
 
 Short answers to "how do I…", each linking to the page that covers it in
-full. *Added in 1.3.*
+full.
 
 The examples share these two specs:
 
@@ -83,7 +83,7 @@ class Parcels(FrameSpec):
 Parcels.validate(Parcels.generate(1_000, seed=1))
 ```
 
-*Added in 1.4.* See [Patterns](formats.md#patterns).
+See [Patterns](formats.md#patterns).
 
 ### A total computed from other columns
 
@@ -99,7 +99,7 @@ class Lines(FrameSpec):
 Lines.validate(Lines.generate(1_000, seed=1))
 ```
 
-*Added in 1.4.* See [Derived columns](constraints.md#derived-columns-derive).
+See [Derived columns](constraints.md#derived-columns-derive).
 
 ### A nullable foreign key
 
@@ -173,7 +173,7 @@ fake = polspec.synthesize_all(real, scale=0.1, seed=1)   # a tenth of each
 assert fake["Orders"]["customer_id"].is_in(fake["Customers"]["customer_id"].implode()).all()
 ```
 
-*Added in 1.5.* From files, `polspec synthesize customers.csv orders.csv -o
+From files, `polspec synthesize customers.csv orders.csv -o
 fake/`. See [Related tables](synthesizing.md#related-tables).
 
 ### A key the profile missed
@@ -188,7 +188,7 @@ keys = {"Orders": [ForeignKey("buyer", references="Customers", ref_columns="cust
 registry = polspec.profile_all(renamed, keys=keys)
 ```
 
-*Added in 1.5.* On the command line, `--foreign-key
+On the command line, `--foreign-key
 Orders.buyer=Customers.customer_id`. See
 [Related tables](synthesizing.md#related-tables).
 
@@ -212,7 +212,7 @@ pipeline = pl.LazyFrame(schema=Orders.spec.schema()).with_columns(pl.col("total"
 Orders.validate(pipeline, schema_only=True)   # columns and dtypes; no rows read
 ```
 
-*Added in 1.4.* See [The schema alone](validating.md#the-schema-alone).
+See [The schema alone](validating.md#the-schema-alone).
 
 ### Quarantine the bad rows
 
@@ -261,7 +261,7 @@ class Bonds(FrameSpec):
 Bonds.validate(pl.DataFrame({"maturity": ["30 Sep 2031"]}), parse_text=True)
 ```
 
-*Added in 1.6.* `profile(parse_text=True)` finds the format itself; see
+`profile(parse_text=True)` finds the format itself; see
 [Dates written another way](profiling.md#dates-written-another-way).
 
 ## In CI

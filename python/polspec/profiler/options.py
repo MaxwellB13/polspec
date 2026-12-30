@@ -24,9 +24,7 @@ class ProfileOptions:
     `validate` takes `ValidationOptions`. Every one of them, and
     `polspec schema infer`, has these defaults; `describe=True` (`--describe`)
     records less unless asked: `weights`, `shape`, `detect_unique` and
-    `detect_order` off. *Since 2.0: 1.x's `FrameSpec.from_dataframe` and
-    `schema infer` recorded less by default, and `schema infer` rounded
-    bounds and rates.*
+    `detect_order` off.
 
     Parameters
     ----------
@@ -183,7 +181,7 @@ def profile_options(
 
 
 # What `describe=True` leaves out unless asked: the shape of the data, not
-# a stand-in for it. *1.x's defaults for `FrameSpec.from_dataframe`.*
+# a stand-in for it.
 DESCRIBE_DEFAULTS: Mapping[str, Any] = MappingProxyType(
     {"weights": False, "shape": False, "detect_unique": False, "detect_order": False}
 )

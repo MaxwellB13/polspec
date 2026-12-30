@@ -50,7 +50,7 @@ functions when the spec is a value that was built, loaded or derived.
 A `TableSpec` itself has no verb methods, so a spec stays data that every
 verb reads. Asked for one, it names the function: `spec.validate` raises an
 `AttributeError` saying to call `polspec.validate(spec, ...)`, or to wrap
-the spec with `FrameSpec.from_spec(spec)`. *Since 1.7.* See [How the pieces
+the spec with `FrameSpec.from_spec(spec)`. See [How the pieces
 fit](../explanation/concepts.md#verbs-are-functions-a-spec-is-a-value).
 
 ## Building one directly
@@ -80,8 +80,6 @@ starting point to add claims to, not a profile of data:
 starter = TableSpec.from_schema(pl.Schema({"order_id": pl.Int64, "total": pl.Float64}), name="Orders")
 starter                        # each column a ColSpec of its dtype, and nothing more
 ```
-
-*Added in 1.2.*
 
 A spec prints as it was declared: each column on its own line, showing only
 what it claims beyond its dtype — `ColSpec(Int64, unique=True)` — and only
@@ -131,8 +129,6 @@ longer has.
 that join makes. Its columns, their order and their names are the ones the
 installed Polars gives: polspec runs the join on two empty frames and reads
 the result, so a suffixed clash or a coalesced key is named as it will be.
-
-*Added in 1.1.*
 
 ```python
 class Customers(FrameSpec):
@@ -184,7 +180,7 @@ pl.col(Invoices.names.unit_price) * pl.col(Invoices.names.quantity)
 
 A `TableSpec` has `names` too, each column under its own name. A column
 called `names` is reached the way any column named like a method is, with
-`Invoices.column("names")`. *Added in 1.2.*
+`Invoices.column("names")`.
 
 To change one field of a column, `replace` makes a new one, checked as a
 new declaration is: `Invoices.column("quantity").replace(nullable=True)`.
@@ -259,4 +255,4 @@ Dask, Ray. A report keeps the rows of each finding, and its
 `passing_rows()`, on the far side. A `FrameSpec` class pickles by
 reference, as any class does, so it has to be importable where it is
 unpickled; for a class built at runtime — `from_yaml`, `from_spec` —
-pickle its `.spec`. *Added in 1.2.*
+pickle its `.spec`.

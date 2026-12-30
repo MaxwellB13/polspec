@@ -2,7 +2,7 @@
 
 All three validate Polars frames, and two of them generate data too. This
 page maps their concepts onto polspec's and translates one small schema
-from each. *Added in 1.3.*
+from each.
 
 What it says about the other tools was checked against their own
 documentation on 2026-11-15: dataframely's stable docs, pandera 0.36 and
@@ -201,4 +201,4 @@ fake = pb.generate_dataset(schema, n=1_000, seed=1)
 
 A regex Pointblank generates from, such as
 `string_field(pattern=r"SKU-[A-Z]{2}-[0-9]{5}")`, is a `pattern=` that
-polspec generates from too, from 1.4.
+polspec generates from too.

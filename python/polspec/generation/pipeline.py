@@ -251,8 +251,7 @@ def generate(
     a check that rejects nearly every row. The default (`checks=None`) then
     generates the frame `checks=False` gives and warns, naming why;
     `checks=True` refuses instead -- a `SpecError`, or a `GenerationError`
-    naming the check. `checks=False` leaves them to validation. *Kept by
-    default since 2.0; added in 1.7.*
+    naming the check. `checks=False` leaves them to validation.
 
     The whole frame is built before this returns. `scan()` is the lazy
     verb: it generates as the plan is collected, so only the columns and
@@ -443,14 +442,12 @@ def generate_batches(
 
     `fixed` pins columns as `generate()` takes it: a scalar for every row, or
     a sequence of all `n` values, which each batch takes its stretch of.
-    *Added in 1.4.*
 
     `checks` keeps the spec's checks, as `generate()` keeps them, by
     default: each batch is the first rows that pass from where the last
     batch stopped reading, so a `unique=True` column stays unique across
     `n`, and the batches are `generate()`'s rows. Batches whose rows all
-    pass are the batches `checks=False` gives. *Kept by default since 2.0;
-    added in 1.7.*
+    pass are the batches `checks=False` gives.
 
     `cycles` and `self_references` damage a hierarchy as `generate()` does,
     and every batch holds the damage the whole frame holds there: the edits

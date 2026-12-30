@@ -949,7 +949,7 @@ FORMATS: dict[str, Format] = {
 
 def formats() -> pl.DataFrame:
     """Every format `ColSpec(format=...)` accepts, one row each, in the order
-    they are documented. *Added in 1.7.*
+    they are documented.
 
     Returns
     -------

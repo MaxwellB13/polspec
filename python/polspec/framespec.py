@@ -590,7 +590,7 @@ class FrameSpec(metaclass=_FrameSpecMeta):
         `polspec.profile` as a `FrameSpec`, with its defaults: weights,
         shapes, keys and order recorded. `describe=True` leaves those four
         out unless asked, so it describes what each column is rather than a
-        stand-in for the data. *Since 2.0: 1.x left them out by default.*
+        stand-in for the data.
         A frame with no rows still describes its columns' dtypes. A string or
         categorical column with at most `max_unique_enum` distinct values,
         repeating, becomes an `Enum`; one whose values have a `format` -- an

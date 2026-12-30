@@ -6,8 +6,8 @@ takes milliseconds or minutes, and whether it fits in memory. This page
 gathers them, with what each costs.
 
 The numbers are medians on an Intel 13900K with 64 GB of DDR5, Polars 2.1,
-polspec 2.4, for a million rows unless a row says otherwise, all measured
-on 2026-12-24. Yours will differ, and so does one machine from day to day:
+polspec 2.5, for a million rows unless a row says otherwise, all measured
+on 2026-12-30. Yours will differ, and so does one machine from day to day:
 the ratios matter more than the absolute times.
 `benchmarks/bench.py` measures every case below.
 
@@ -15,13 +15,13 @@ the ratios matter more than the absolute times.
 
 | A million rows of | Time |
 |:--|--:|
-| a four-column frame (string, enum, int, float) | 11 ms |
-| the same, 20 million rows | 146 ms |
-| an eleven-column frame of every kind a real table has | 59 ms |
-| one `unique` integer key | 3 ms |
-| one column with rules | 37 ms |
-| a composite unique key (`__unique_together__`) | 41 ms |
-| a hierarchy | 36 ms |
+| a four-column frame (string, enum, int, float) | 7 ms |
+| the same, 20 million rows | 116 ms |
+| an eleven-column frame of every kind a real table has | 40 ms |
+| one `unique` integer key | 2 ms |
+| one column with rules | 16 ms |
+| a composite unique key (`__unique_together__`) | 23 ms |
+| a hierarchy | 27 ms |
 
 Plain columns cost almost nothing; the claims that relate rows to other
 rows cost most. A composite key whose members all have a finite or
@@ -38,11 +38,11 @@ frame above peaks near 1 GB. For more than fits, stream it:
 
 | A million rows | Holds | Four columns | Eleven columns |
 |:--|:--|--:|--:|
-| `generate(n)` | the whole frame | 11 ms | 59 ms |
-| `generate_batches(n, batch_size=10_000)` | one batch | 12 ms | |
-| `generate_batches(n, batch_size=1_000)` | one batch | 23 ms | |
-| `scan(n)`, collected | what the plan asks for | | 99 ms |
-| `sink_parquet(path, n)`, written | one batch | 38 ms | |
+| `generate(n)` | the whole frame | 7 ms | 40 ms |
+| `generate_batches(n, batch_size=10_000)` | one batch | 8 ms | |
+| `generate_batches(n, batch_size=1_000)` | one batch | 12 ms | |
+| `scan(n)`, collected | what the plan asks for | | 68 ms |
+| `sink_parquet(path, n)`, written | one batch | 27 ms | |
 
 A small batch costs little: the columns are drawn many batches at a time
 and sliced. `scan()` generates only the columns and rows a plan
@@ -57,14 +57,14 @@ large; see [Memory](generating.md#memory).
 
 Generation keeps the rows every check passes and reads more of the frame
 for the rest, reading only the rows it has not read, so its cost grows
-with how many rows the checks reject. Checks are kept by default since
-2.0:
+with how many rows the checks reject. Checks are kept by
+default:
 
 | A million rows of the eleven columns | Time |
 |:--|--:|
-| `generate(n, checks=False)` | 59 ms |
-| a check rejecting 10% of rows | 112 ms |
-| a check rejecting 50% of rows | 177 ms |
+| `generate(n, checks=False)` | 40 ms |
+| a check rejecting 10% of rows | 73 ms |
+| a check rejecting 50% of rows | 125 ms |
 
 A check most rows pass is cheap to keep; for one that rejects most of
 them, narrow the columns it reads — bounds, choices, a rule — so fewer
@@ -80,9 +80,9 @@ many claims there are:
 
 | A million rows | Time |
 |:--|--:|
-| the eleven-column frame, validated | 29 ms |
-| the same, as a `LazyFrame` validated and collected | 61 ms |
-| one bounded column | 3.4 ms |
+| the eleven-column frame, validated | 21 ms |
+| the same, as a `LazyFrame` validated and collected | 33 ms |
+| one bounded column | 1.5 ms |
 
 A `LazyFrame` is validated by running its query, and collecting what
 `validate()` hands back runs it again; `report.failing_rows()` and
@@ -104,13 +104,13 @@ larger than memory. See
 ## Profiling
 
 Profiling reads every value of every column: the eleven-column frame
-takes 76 ms at a million rows. `sample=` profiles a random sample instead,
+takes 47 ms at a million rows. `sample=` profiles a random sample instead,
 seeded so it is the same every run:
 
 | A million rows of the eleven columns | Time |
 |:--|--:|
-| `profile(frame)` | 76 ms |
-| `profile(frame, sample=100_000)` | 70 ms |
+| `profile(frame)` | 47 ms |
+| `profile(frame, sample=100_000)` | 41 ms |
 
 At a million rows a sample saves little; it is for frames much larger than
 that. It sees most of what the whole column holds, and misses its rare
@@ -119,14 +119,13 @@ fall outside them. Profile the whole frame for a contract, and a sample to
 get started on a very large one. Columns are profiled in parallel from 50,000
 rows, and in a smaller frame when it has several numbers or dates to fit a
 distribution to. `parse_text=True` reads text as numbers and dates first: a frame
-whose numbers and dates arrive as text takes about four times as long
+whose numbers and dates arrive as text takes about five times as long
 to profile as the same frame typed.
 
 ## Drift
 
 `drift()` reads a frame about as fast as validation does. The eleven-column
-frame takes 32 ms at a million rows and about 2 ms at a thousand, measured on
-2026-12-30 with the coming 2.5. Past 100,000 rows its columns are measured
+frame takes 20 ms at a million rows and about 1 ms at a thousand. Past 100,000 rows its columns are measured
 in parallel.
 
 ## Importing

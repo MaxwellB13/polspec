@@ -28,16 +28,16 @@ defined together, so the data it generates always passes its own check.
 | `format` | Generates | Validates |
 |:--|:--|:--|
 | `uuid4` | 32 hex digits in 8-4-4-4-12 groups, version nibble `4`, variant `8`–`b` | the same shape, either case |
-| `uuid7` | the same, version nibble `7`; *added in 1.4* | the same shape, either case; the timestamp is not read |
-| `ulid` | 26 characters of Crockford base 32, the first `0`–`7`; *added in 1.4* | the same, either case; the timestamp is not read |
+| `uuid7` | the same, version nibble `7` | the same shape, either case; the timestamp is not read |
+| `ulid` | 26 characters of Crockford base 32, the first `0`–`7` | the same, either case; the timestamp is not read |
 | `email` | a local part, `@`, a domain and a TLD from a small pool | one `@`, non-empty both sides, a dot in the domain |
 | `ipv4` | four dotted octets | four dotted decimals, each 0–255 |
 | `ipv6` | eight colon-separated four-digit hextets | eight colon-separated hextets of 1–4 hex digits, uncompressed |
 | `mac` | six colon-separated hex pairs | the same shape, either case |
 | `hostname` | two or three labels ending in a TLD | dot-separated RFC 1123 labels, at most 253 characters |
-| `url` | `https://`, a hostname, and a path or query from a small pool; *added in 1.4* | `http` or `https`, a hostname, an optional port, then anything without whitespace; at most 2,048 characters |
+| `url` | `https://`, a hostname, and a path or query from a small pool | `http` or `https`, a hostname, an optional port, then anything without whitespace; at most 2,048 characters |
 | `iso_country` | one of the 249 ISO 3166-1 alpha-2 codes | membership in that list |
-| `iso_country3` | one of the same 249 countries' alpha-3 codes, such as `GBR`; *added in 1.4* | membership in that list |
+| `iso_country3` | one of the same 249 countries' alpha-3 codes, such as `GBR` | membership in that list |
 | `iso_currency` | one of the ISO 4217 alpha-3 codes of circulating currencies | membership in that list |
 
 A validator is deliberately wider than its sampler where real data is: an
@@ -46,7 +46,7 @@ lowercase ones. It is never wider than the standard it names.
 
 `polspec.formats()` lists them as a frame, one row each: the `name`
 `format=` takes, a `summary`, whether it is `finite`, an `example` value,
-and a finite format's every value. *Added in 1.7.*
+and a finite format's every value.
 
 ```python
 import polspec
@@ -76,12 +76,9 @@ orders = Orders.generate(1_000, seed=1)
 Orders.validate(orders)
 ```
 
-*Generated from since 1.4.*
-
 `profile` writes a code-like column's pattern itself, from the shape its
 values share: see
 [Fake data from real data](synthesizing.md#how-close-the-fake-data-is).
-*Inferred since 1.5.*
 
 The values are drawn through the automaton Polars' own regex engine builds
 for the pattern, so generation and validation read it alike:
@@ -94,11 +91,10 @@ for the pattern, so generation and validation read it alike:
 - **Unique:** `unique=True` draws each value of the pattern once, as for any
   other unique column; a pattern with fewer values than rows is refused.
 
-Two kinds of pattern are filled with plain random text instead, as before
-1.4:
+Two kinds of pattern are filled with plain random text instead:
 
-- **One every plain string already passes**, such as `^[A-Za-z0-9]+$`. Its
-  output stays exactly what it was, as seeded output does across 1.x.
+- **One every plain string already passes**, such as `^[A-Za-z0-9]+$`. Random
+  text is already valid there.
 - **One the generator cannot follow:** a Unicode word boundary (`\b`; the
   ASCII `(?-u:\b)` works), an automaton too large to build, or no match
   within the declared `string_length`. Generation warns, naming the

@@ -185,7 +185,7 @@ assert fake["Orders"]["customer_id"].is_in(fake["Customers"]["id"].implode()).al
 
 It profiles the set with `polspec.profile_all`, which returns the
 [`Registry`](registry.md), with the keys it found, that the fake frames come
-from. Each fake frame keeps its source's dtypes. *Added in 1.5.*
+from. Each fake frame keeps its source's dtypes.
 
 **Sizes.** Each fake table is its source's height by default. `n` is a count
 for every table, or a mapping for some of them; `scale` multiplies every
@@ -193,7 +193,7 @@ height, so `scale=0.1` takes a tenth and keeps the ratios between the
 tables. A larger set widens a parent's key range, and its children's with it,
 so its keys can fall outside the bounds profiled from the source.
 `return_registry=True` returns the registry the frames were generated from,
-widened keys and all, which they validate against (*added in 1.7*):
+widened keys and all, which they validate against:
 
 ```python
 bigger, registry = polspec.synthesize_all(real, scale=3, seed=1, return_registry=True)

@@ -436,7 +436,7 @@ def _string_plan(name: str, spec: ColSpec, options: dict) -> tuple[ColumnPlan, N
     # A pattern: each value a full match of it, walked through the DFA
     # validation's engine builds -- unless every free string below already
     # passes it, whose output a seed keeps, or it is out of the generator's
-    # reach, when the column is the free string it was before 1.4.
+    # reach, when the column is the free string below.
     if spec.pattern is not None:
         status, reason = pattern_generation(spec)
         if status == "generate":
@@ -449,8 +449,8 @@ def _string_plan(name: str, spec: ColSpec, options: dict) -> tuple[ColumnPlan, N
         if status == "unreachable":
             warnings.warn(
                 f"Column {name!r} is not generated from its pattern "
-                f"{spec.pattern!r}: {reason}. It is filled with random text, as "
-                "before 1.4, which validation will not accept; validate with "
+                f"{spec.pattern!r}: {reason}. It is filled with random text, "
+                "which validation will not accept; validate with "
                 "pattern=False, or pin it with fixed=.",
                 stacklevel=3,
             )

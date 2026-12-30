@@ -10,9 +10,7 @@ catch the library's own complaints in one clause and let genuine bugs through:
         ...
 
 A polspec error is a `PolspecError` and nothing else: `except ValueError`
-does not catch one. *Since 2.0; in 1.x each also inherited `ValueError`,
-`TypeError` or `LookupError`, so an `except ValueError` meant for a bad
-argument caught a spec's own complaint too.* Plain argument misuse -- a
+does not catch one. Plain argument misuse -- a
 negative row count, an unknown `method=` -- stays a bare `ValueError`, as it
 would in any Python API.
 

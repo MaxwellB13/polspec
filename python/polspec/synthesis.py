@@ -153,7 +153,6 @@ def synthesize(
     column is widened when `n` is more rows than the source has keys for,
     so the profile itself would refuse the larger frame on bounds. To edit
     the spec before generating, call `profile` and `generate` separately.
-    *Added in 1.7.*
 
     Examples
     --------

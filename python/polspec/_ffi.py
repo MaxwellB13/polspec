@@ -318,7 +318,7 @@ def pattern_status(
     unique: bool = False,
 ) -> tuple[str, str | None]:
     """How a column with `pattern` is generated: `"generate"`, from the
-    pattern; `"keep"`, as the plain text it drew before 1.4, every value of
+    pattern; `"keep"`, as plain text, every value of
     which already passes it; or `"unreachable"`, with the reason. Asked once
     per pattern and lengths: the automaton is built in Rust, and kept there.
     A unique column numbers the pattern's values too, which a pattern can

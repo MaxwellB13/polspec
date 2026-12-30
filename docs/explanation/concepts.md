@@ -105,9 +105,6 @@ as a person would write them: `round_bounds="auto"` (`--round-bounds auto`)
 writes ids from 1 to 150 as `[0, 150]`, rounded outward so the data stays
 inside. See [Infer a spec from data](../how-to/profiling.md).
 
-*Since 2.0. In 1.x, `from_dataframe` and `schema infer` described by
-default, and `schema infer` rounded.*
-
 ## Seeds
 
 Generated data is seeded by name, not by position: each column draws from

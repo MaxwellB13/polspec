@@ -102,7 +102,7 @@ for finding in report:
                               # "point.lat__bounds" for a struct's field
     finding.columns           # ("total",)
     finding.count             # rows violating it (None for structural findings)
-    finding.share             # count as a fraction of the rows, 0 to 1 (added in 1.4)
+    finding.share             # count as a fraction of the rows, 0 to 1
     finding.samples           # up to five offending values
     finding.details           # {"bounds": [0.0, None], "min_found": -3.0, ...}
     finding.message           # the same text validate() would have raised
@@ -201,8 +201,7 @@ report.
 
 A pipeline often accepts a little bad data and fails only past a
 threshold: a few nulls in a feed, a handful of totals out of range.
-`tolerate=` says how large a share of the rows is acceptable. *Added in
-1.7.*
+`tolerate=` says how large a share of the rows is acceptable.
 
 ```python
 from polspec import TableSpec
@@ -283,7 +282,7 @@ off, and `read()` types it in the spec's terms instead:
 `Customers.read("customers.csv", infer_schema=False)` hands back each
 column the spec declares as a number, a flag or a date parsed as one, when
 every value in it parses. Text is stripped and empty text is a null there,
-as in [Data read as text](#data-read-as-text). *Added in 1.2.*
+as in [Data read as text](#data-read-as-text).
 
 JSON has a few more gaps, and `read()` closes each the same way, only for
 what the spec declares and only when every value reads exactly. Polars
@@ -474,7 +473,7 @@ before anything is checked: a `Boolean` from `true` or `false` in any case,
 an integer, a float, a `Date`, `Datetime` or `Time`, a `Decimal`, a
 `Duration`. It is for a frame read with its types switched off — the frame
 a [profile with `parse_text=True`](profiling.md#data-read-as-text) was made
-from validates against it this way. *Added in 1.2.*
+from validates against it this way.
 
 ```python
 import polspec
@@ -513,7 +512,7 @@ Column 'maturity': expected dtype Date, got String: 1 value(s) do not parse as D
 ```
 
 Without a `text_format`, a date, datetime or time is read in whatever form
-Polars recognises. *`text_format` added in 1.6.*
+Polars recognises.
 
 An integer is read as an `Int64`, so a value past a narrower declared width
 is reported as any wider integer standing in is: see the next section. The
@@ -567,7 +566,7 @@ pipeline = source.with_columns(pl.col("total") * 2)
 Orders.validate(pipeline, schema_only=True)   # planned, never collected
 ```
 
-*Added in 1.4.* It does not combine with `parse_text=True`, which reads the
+It does not combine with `parse_text=True`, which reads the
 values to decide their type.
 
 ### Turning checks off

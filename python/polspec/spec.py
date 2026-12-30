@@ -189,10 +189,10 @@ class ColSpec:
         to 16 characters past the pattern's shortest match. A pattern that
         every plain random string already passes keeps those strings, and
         one the generator cannot follow (a Unicode word boundary, an
-        automaton too large) is filled with them, as before 1.4. Cannot be
+        automaton too large) is filled with them. Cannot be
         combined with `format`, which names a shape polspec knows. Polars
         regex syntax; a pattern that does not compile is refused at
-        declaration. *Generated from since 1.4.*
+        declaration.
     distribution : str | None, optional
         The name of the probability distribution for the column's values
         (e.g. `"uniform"`, `"normal"`).
@@ -202,8 +202,7 @@ class ColSpec:
         A finite set of allowed values. A dict maps each choice to its weight,
         biasing selection: `{"a": 3, "b": 1}`. A weighted Enum maps its
         categories, and a weighted Boolean both its values. The weights are
-        read back as `weights`. *Since 2.0 the only way to give weights:
-        1.x also took `weights=[...]` beside `choices`.*
+        read back as `weights`.
     rules : tuple[ColRule, ...], optional
         Rules (`ColRule`) that overwrite the column's values on the rows their
         condition matches.
@@ -221,7 +220,7 @@ class ColSpec:
         expression is. The expression decides the values, so a derived column
         declares none of `bounds`, `choices`, `rules`, `distribution`,
         `format`, `pattern`, `string_length`, `unique` or `default`, and is
-        `nullable` when an input is. *Added in 1.4.*
+        `nullable` when an input is.
 
     Examples
     --------

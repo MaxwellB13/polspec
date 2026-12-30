@@ -115,13 +115,12 @@ def scan(
     A scan is batched, so it has `generate_batches`' terms: a `unique=True`
     column is unique across the whole scan -- a foreign-keyed one too -- and
     a composite key only within each batch. `fixed` pins columns as
-    `generate_batches` takes it. *`fixed` added in 1.4.*
+    `generate_batches` takes it.
 
     `checks` keeps the spec's checks batch by batch, as `generate_batches`
     does, by default. Which rows are kept depends on every column a
     check reads, so those are generated whatever the plan projects, and a
     `head` takes the first rows of the batches the whole scan would make.
-    *Kept by default since 2.0; added in 1.7.*
 
     `cycles` and `self_references` damage a hierarchy as `generate()` does,
     and every batch holds the damage the whole frame holds there: the edits

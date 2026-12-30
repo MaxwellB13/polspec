@@ -24,8 +24,7 @@ spelling (`pl.Int64`) in the message.
 A column that claims nothing beyond its dtype can be declared as the dtype
 alone, in a class body, in `__columns__` or in a `TableSpec`; it is a
 `ColSpec` of that dtype. A spec file reads `id: Int64` the same way, and is
-still written in the long form, which earlier releases read too. *Added in
-1.2.*
+written in the long form.
 
 ```python
 class Accounts(FrameSpec):
@@ -119,7 +118,7 @@ Temporal bounds accept real `date`, `datetime`, `time` and `timedelta` objects,
 or the physical integer the dtype stores. A date, datetime or time may also
 be written as ISO text, read where it is declared, as a hand-written spec file
 holds it: `bounds=("2020-01-01", None)`. Text that is not one is refused
-there, as is text on any other column but a `Decimal`. *Added in 1.2.*
+there, as is text on any other column but a `Decimal`.
 
 ### Decimal bounds
 
@@ -223,11 +222,8 @@ reads its weights back as `[p_false, p_true]`:
 ColSpec(pl.Boolean, choices={True: 0.1, False: 0.9})   # 10% true
 ```
 
-`choices={value: weight}` is the only way to give weights. *Since 2.0: 1.x
-also took them apart, as `weights=[...]`, which now raises an error naming
-this spelling. A spec file still writes them under its `weights:` key.*
-
-*`choices` as a mapping on a bare `Enum` added in 1.2.*
+`choices={value: weight}` is the only way to give weights. A spec
+file writes them under its `weights:` key.
 
 Choices are held in the column's own dtype, so a `datetime` choice on a
 `Datetime` column or a `bytes` choice on a `Binary` column stays what it is.
@@ -283,7 +279,7 @@ countries plus `UK (ISO)`, IPv4 or `NOT AVAILABLE` — with
 
 `pattern=` is a regular expression every value must match, and generation
 fills the column with full matches of it. See
-[Patterns](formats.md#patterns). *Generated from since 1.4.*
+[Patterns](formats.md#patterns).
 
 ## Distributions
 
@@ -359,8 +355,6 @@ duplicates. Each is refused at declaration rather than quietly ignored.
 
 ## Describing a column
 
-*Added in 1.1.*
-
 `description=` says what a column means, for a reader. `to_markdown()` shows
 it, spec files keep it, and neither generation nor validation reads it:
 
@@ -375,8 +369,6 @@ A table's own description is `__description__` on a `FrameSpec`, or
 ## Defaults and optional columns
 
 Two fields say what to do when a value, or a whole column, is missing.
-
-*Added in 1.1.*
 
 `default=` is the value that stands in for a missing one. It is used only
 when you ask: `validate(fill_defaults=True)` fills the column's nulls with

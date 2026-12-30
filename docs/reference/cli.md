@@ -17,7 +17,7 @@ polspec [-h] [--version]
 
 ## `polspec schema`
 
-Create or infer a FrameSpec.
+Create, infer, document or convert a FrameSpec.
 
 ## `polspec schema infer`
 
@@ -70,6 +70,39 @@ polspec schema new [-h] -o OUTPUT name
 |:--|:--|
 | `name` | Spec class name, e.g. Orders |
 | `-o`, `--output` `OUTPUT` | **Required.** Python file to write |
+
+## `polspec schema render`
+
+Document a schema as Markdown, or draw it as a diagram.
+
+```
+polspec schema render [-h] [--class NAME] [--markdown | --mermaid]
+                             [--choices {summary,appendix,full}] [-o OUTPUT]
+                             source
+```
+
+| Argument | Meaning |
+|:--|:--|
+| `source` | A .yaml/.yml spec or registry, a .py file defining specs, or a directory of them |
+| `--class` `NAME` | Only the spec of this name (default: every one) |
+| `--markdown` | A data dictionary, one section a spec (the default) |
+| `--mermaid` | A Mermaid entity-relationship diagram, with the keys between specs |
+| `--choices` `CHOICES` | How --markdown shows a long list of choices: the first three and the count, the same with every value listed at the end, or every value in its cell (default: summary) One of `summary`, `appendix`, `full`. |
+| `-o`, `--output` `OUTPUT` | File to write (default: '-', which prints it) |
+
+## `polspec schema convert`
+
+Rewrite a schema: YAML as Python, or Python as YAML.
+
+```
+polspec schema convert [-h] [--class NAME] -o OUTPUT source
+```
+
+| Argument | Meaning |
+|:--|:--|
+| `source` | A .yaml/.yml spec or registry, a .py file defining specs, or a directory of them |
+| `--class` `NAME` | Only the spec of this name (default: every one) |
+| `-o`, `--output` `OUTPUT` | **Required.** File to write: .yaml/.yml, or .py for a FrameSpec subclass each and, for several, a Registry; '-' prints the YAML instead |
 
 ## `polspec test`
 

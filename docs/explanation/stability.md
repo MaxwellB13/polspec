@@ -1,6 +1,6 @@
 # Stability
 
-What polspec promises, from 1.0 on, and within 2.x since 2.0. Each promise
+What polspec promises for every 2.x release. Each promise
 names the test that holds it, so a release cannot break one without a test
 failing first. What 2.0 changed is in [Moving to 2.0](../how-to/moving-to-2.md).
 
@@ -22,7 +22,7 @@ A public name is never renamed or removed in place. It is deprecated first:
 it keeps working, and each use warns with a `DeprecationWarning` naming what
 to use instead. A deprecated name is removed only at the next major
 release, after at least two minor releases of warning. 2.0 is the one
-exception: it renamed and removed names with no 1.x warning, and each old
+exception: it renamed and removed names with no warning, and each old
 spelling raises an error naming its replacement (see *Deprecated*).
 
 *Held by* `tests/contracts/test_boundary.py`, which holds the line between
@@ -35,13 +35,11 @@ removal fails until it has been through a deprecation.
 
 A spec file any 2.x release writes, every later 2.x release reads, as the
 same spec. Each file carries a format `version:`; 2.x writes and reads
-version 4, which every release since 0.14.0 has written. A file of an
-older version — from polspec 0.13 or earlier — is refused, naming its
-version: polspec 1.x reads it and writes it back as version 4. A file
+version 4. A file of an older version is refused, naming its version:
+polspec 1.x reads it and writes it back as version 4. A file
 written by a newer polspec than the reader is refused rather than misread:
 one of a newer format version by that version, and one that uses a key the
-reader does not know — `default`, say, read by 1.0 — by the key. *Since
-2.0: 1.x migrated versions 1 to 3 as it read them.*
+reader does not know — `skew`, say, read by 2.4 — by the key.
 
 *Held by* `tests/serialization/test_versions.py`, which refuses a file of
 every earlier version, and `tests/contracts/test_contract.py`, which holds
@@ -60,44 +58,19 @@ Anything else that changes seeded output waits for the next major release.
 *Held by* `tests/contracts/test_seeded.py`, which checks the digest of
 every case in the catalogue on every platform CI runs.
 
-Before 1.0, these releases changed what a seed produces, each once; every
-other release since 0.7.0 produced exactly what the one before it did, on
-every Polars it supported:
+2.0 changed what nearly every seed produces, as a major release may
+([Moving to 2.0](../how-to/moving-to-2.md) says how). One release since has
+changed it by exception:
 
 | Release | What a seed produced differently |
 |:--|:--|
-| 0.7.0 | Specs with rules, a foreign key, a hierarchy or a composite key, so that inserting a column never changes its neighbours again |
-| 0.8.0 | Batched and sunk output, now windows onto the frame `generate()` makes, whatever the batch size |
-| 0.10.0 | Unique columns, now a permutation of their value space, unique across a whole frame however it is batched |
-| 0.11.0 | A unique column a foreign key fills, now a permutation of its parent's keys |
-| 0.12.0 | A `List`, `Array` or `Map` column's elements past the first batch (`generate()` did not change) |
-| 0.19.0 | `lognormal` and `beta` columns, where operating systems' maths libraries disagreed: the samplers' `exp`, `ln` and `pow` are polspec's own, so a seed gives the same values on every OS |
-
-Since 1.0, one release has changed what a seed produces, under the rule
-above:
-
-| Release | What a seed produced differently |
-|:--|:--|
-| 1.4.0 | A `pattern` column whose plain text broke its own pattern, now generated from the pattern. A pattern every plain string passes, and one the generator cannot follow, kept their output exactly |
-
-2.0 changed what a seed produces once more, as a major release may, and
-holds the new output for every 2.x release, with one exception:
-
-| Release | What a seed produced differently |
-|:--|:--|
-| 2.0.0 | Nearly every frame: columns seeded every 4,096 rows, nulls drawn from a stream of their own, strings in bulk, unique columns through a cheaper permutation, weighted categories by the alias method, lists, rules and foreign keys as windows onto the whole frame, a composite key distinct across batches, and a spec's checks kept by default. Each is in the changelog, and a frame that must stay as 1.x made it is kept as a file, or made by polspec 1.x |
 | 2.1.0 | A spec with a `__hierarchy__`, and one with a foreign key into its own rows whose referenced column is unique with no nulls: each row's place now comes from its position, so they stream. Not a fix of output that broke its spec, so an exception to the rule above, taken because both are little used and the new layout is the better default. `Hierarchy(..., layout="whole")` generates 2.0's frame exactly; a self key has no switch, so a frame that must stay as 2.0 made it is kept as a file |
 
-Since 2.0, one release has fixed output that broke its own spec:
+One has fixed output that broke its own spec:
 
 | Release | What a seed produced differently |
 |:--|:--|
 | 2.4.0 | A `method="cartesian"` frame streamed in more than one batch, or whose coverage set is larger than the rows asked for, where its spec has a `Hierarchy`, a unique `PolymorphicKey` or a foreign key into its own rows; and the `head` of a scan that was not the whole scan's; and, where a `PolymorphicKey`'s kind and column are unique together, the rows of a kind with no table |
-
-What 1.4 added is held to the promise from 1.4 on: a column generated from
-its pattern, a unique one, a derived column, and the `uuid7`, `ulid`,
-`url` and `iso_country3` formats are in the catalogue `test_seeded.py`
-checks.
 
 ### The pytest plugin
 
@@ -146,19 +119,13 @@ Nothing is deprecated. A name deprecated in 2.x is listed here, warns with a
 next major release removes it. To find what your code uses, run its tests
 with deprecations as errors: `pytest -W error::DeprecationWarning`.
 
-2.0 renamed and removed names without deprecating them in 1.x first: one
-release of breaks rather than a 1.8 of warnings. Each old spelling raises
+2.0 renamed and removed names without deprecating them first. Each old spelling raises
 an `AttributeError` or a `TypeError` that names what to write instead and
 says "since 2.0" — `FrameSpec.col` says to use `FrameSpec.column`,
 `weights=` says to use `choices={value: weight}` — and
 [Moving to 2.0](../how-to/moving-to-2.md) lists every one.
 `tests/contracts/test_removed.py` calls each old spelling as 1.x code
 would.
-
-1.0 removed what 0.x had deprecated: `profile_dataframe`,
-`polspec.serialization`'s five `*_FIELDS` tables, and `FrameSpec.checks()`,
-`.foreign_keys()` and `.unique_together()`. The
-[changelog](https://github.com/MaxwellB13/polspec/blob/main/CHANGELOG.md) gives the replacement for each.
 
 *Held by* `tests/contracts/test_deprecation.py`, which checks that what is
 listed here is exactly what warns.
@@ -183,7 +150,7 @@ listed here is exactly what warns.
 - **Python:** every CPython release from 3.12 until its end of life, and
   each new release within one minor polspec release of its final. Today
   that is 3.12 to 3.15.
-- **Polars:** 2.x. *Since 2.0: 1.x supported Polars 1.39 onwards.* The
+- **Polars:** 2.x. The
   floor moves only in a minor release, announced in
   the changelog of the release before. A new Polars major is supported in a
   minor release once the suite passes on it.

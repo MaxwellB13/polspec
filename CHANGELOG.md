@@ -9,6 +9,8 @@ page promises; before 1.0, a minor version could break any of them.
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-30
+
 ### Added
 
 - **A rule can give a range, or say there is a value.**
@@ -41,6 +43,26 @@ page promises; before 1.0, a minor version could break any of them.
 - **A warning when a rule can't hold on a foreign-key column.** A rule with
   `choices` there is overwritten by the parent's values, so the frame could
   fail its own spec without a word. `generate()` now says so.
+- **`polspec schema render` documents a spec from the shell**, as a Markdown
+  data dictionary or a Mermaid diagram, from a spec file, a registry, a `.py`
+  file or a directory of them. See
+  [`schema render`](https://maxwellb13.github.io/polspec/how-to/cli/#schema-render-document-a-spec).
+- **`polspec schema convert` rewrites a spec** from YAML to Python or back,
+  one spec or a whole registry, warning about anything the new form can't
+  hold. See
+  [`schema convert`](https://maxwellb13.github.io/polspec/how-to/cli/#schema-convert-yaml-to-python-and-back).
+
+### Changed
+
+- The docs and docstrings no longer say which 0.x or 1.x release added or
+  changed something; notes for 2.x stay. This changelog and
+  [Moving to 2.0](https://maxwellb13.github.io/polspec/how-to/moving-to-2/)
+  hold that history.
+
+### Fixed
+
+- `from_yaml`'s docstring said a file of an older format is migrated. It has
+  been refused, by name, since 2.0.
 
 ### Performance
 
@@ -4031,7 +4053,8 @@ First tagged release.
 - CLI: `polspec schema infer`, `polspec schema new`, `polspec test`.
 - Documentation site, comparison guide, and release automation.
 
-[Unreleased]: https://github.com/MaxwellB13/polspec/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/MaxwellB13/polspec/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/MaxwellB13/polspec/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/MaxwellB13/polspec/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/MaxwellB13/polspec/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/MaxwellB13/polspec/compare/v2.1.0...v2.2.0
