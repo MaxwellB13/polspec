@@ -26,13 +26,6 @@ to be updated.
 *2.1 closed two more:* a hierarchy could not be batched or streamed, and a
 key into the spec's own rows was always drawn per batch.
 
-*2.0 closed five entries 1.x listed:* a batch's lists were drawn afresh
-rather than being the whole frame's; `Decimal` and 128-bit bounds past 64
-bits were refused; a composite key of finite or bounded members was
-distinct only within a batch; a unique string nearly always took its
-longest length; and, on Polars 1.39, a struct with no fields held no
-nulls. See [Moving to 2.0](../how-to/moving-to-2.md).
-
 ## Generation does not enforce these
 
 ### `__checks__` and `ColSpec.validators` are kept by filtering
@@ -48,14 +41,13 @@ See [Keeping checks](../how-to/generating.md#keeping-checks).
 
 ### A pattern the generator cannot follow
 
-A `pattern` is generated from (*since 1.4*), except when its automaton
+A column's values are generated from its `pattern`, except when its automaton
 cannot be walked: it uses a Unicode word boundary (`\b`; the ASCII
 `(?-u:\b)` works), its DFA is larger than the generator builds, or it has
 no match within the column's `string_length`. That column is filled with
-plain random text, as before 1.4, and generation warns, naming the column
+plain random text, and generation warns, naming the column
 and the reason. A pattern that every plain string already passes is
-filled with plain text too, on purpose: its seeded output stays what it
-was. See [Patterns](../how-to/formats.md#patterns).
+filled with plain text too, which is already valid there. See [Patterns](../how-to/formats.md#patterns).
 
 ### `rows` does not limit `generate()`
 

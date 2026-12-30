@@ -104,9 +104,9 @@ An open-ended bound, such as `bounds=(0, None)`, writes its open end as
 YAML list style: `bounds: [1, 1000000]` reads the same.
 
 `version:` records the file format that wrote the file. A file of an
-earlier version, from polspec 0.13 or before, is refused naming its
-version, as is a file from a later polspec; polspec 1.x reads the first
-kind and writes it back as the current version. A key the reader does not know is an
+earlier version is refused naming its version, as is a file from a later
+polspec; polspec 1.x reads the first kind and writes it back as the current
+version. A key the reader does not know is an
 error naming the closest known key, since silently reading a misspelt option
 as its default is the worst outcome — pass `strict=False` to
 `from_yaml` to downgrade that to a warning.

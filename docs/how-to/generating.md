@@ -109,8 +109,6 @@ the frame across polspec *versions* — see
 `fixed=` sets columns to values you give, and generates the rest: a scalar
 for every row, or a sequence or Series of exactly `n`.
 
-*Added in 1.1.*
-
 ```python
 df = Orders.generate(3, seed=1, fixed={"status": ["NEW", "PAID", "PAID"]})
 df["status"].to_list()   # ['NEW', 'PAID', 'PAID']
@@ -141,7 +139,7 @@ since its row count is not `n`.
 
 `generate_batches`, `scan`, every `sink_*`, and a registry's
 `generate_all`, `generate_related` and `scan_all` take `fixed=` too, with
-the same rules. *Added in 1.4.*
+the same rules.
 
 ```python
 batches = Orders.generate_batches(30_000, batch_size=10_000, seed=1, fixed={"status": "PAID"})
@@ -166,7 +164,7 @@ each value read as its column's dtype: see
 free draw can break them. Generation keeps them: the frame is read as
 always, the rows every check passes are kept, and when fewer than `n`
 pass, more of the same frame is read — only the rows past those already
-read. *Kept by default since 2.0; `checks=True` added in 1.7.*
+read.
 
 ```python
 from polspec import Check, col
@@ -274,8 +272,7 @@ the children are lazy.
 
     `generate()` builds the whole frame before it returns, so `.lazy()` on
     its result is a handle on memory already spent. `scan()` is the frame
-    that has not been built. (`generate(lazy=True)` did the former while
-    looking like the latter, and was removed in 0.9.0.)
+    that has not been built.
 
 ## Coverage — `method="cartesian"`
 
@@ -335,7 +332,7 @@ A small batch costs little. The columns a window draws are filled many
 batches at a time, up to about 64 MiB, in parallel, and each batch is a
 slice of that: a million rows in batches of 1,000 take about twice as long
 as one `generate()` of them, a `List`, `Array` or `Map` column among
-them. *Faster since 1.6; nested columns too since 2.0.*
+them.
 
 ## Writing straight to a file
 

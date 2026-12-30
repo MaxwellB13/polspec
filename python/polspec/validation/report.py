@@ -124,7 +124,7 @@ class Finding:
         How many rows violate the claim; `None` for structural findings.
     share : float | None
         `count` as a fraction of the frame's rows, 0 to 1; `None` where
-        `count` is. *Added in 1.4.*
+        `count` is.
     samples : tuple
         Up to five offending values (or structs of values, for multi-column
         claims).
@@ -133,8 +133,7 @@ class Finding:
         extremes, the foreign key's target.
     tolerated : bool
         Whether `tolerate=` accepts this finding: its share is at or under
-        the tolerance given for it, so it does not fail the report. *Added
-        in 1.7.*
+        the tolerance given for it, so it does not fail the report.
 
     Examples
     --------
@@ -248,13 +247,13 @@ class ValidationReport:
     @property
     def failures(self) -> tuple[Finding, ...]:
         """The findings that fail the report: every one `tolerate=` does not
-        accept. *Added in 1.7.*"""
+        accept."""
         return tuple(f for f in self.findings if not f.tolerated)
 
     @property
     def tolerated(self) -> tuple[Finding, ...]:
         """The findings `tolerate=` accepts, which stay in the report and do
-        not fail it. *Added in 1.7.*"""
+        not fail it."""
         return tuple(f for f in self.findings if f.tolerated)
 
     def __len__(self) -> int:

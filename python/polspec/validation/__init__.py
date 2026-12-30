@@ -86,7 +86,7 @@ class ValidationOptions:
     `tolerated`, and does not fail it; a finding with no share, such as a
     missing column or a wrong dtype, is never tolerated. A key that names
     neither a code nor a column of the spec is refused, as is one that
-    names both. *Added in 1.7.*
+    names both.
 
     Examples
     --------
@@ -142,7 +142,7 @@ _Options = ValidationOptions
 
 # One spelling for each option, whichever way it is passed: a keyword is the
 # field it sets, as `ValidationOptions(checks=False)` and `--skip checks` say
-# it. Until 0.23 the switches were spelt `checks` as keywords.
+# it.
 class ValidationKeywords(TypedDict, total=False):
     """`ValidationOptions` as keywords, each by its field's name -- what
     `validate`, `inspect` and the `FrameSpec` facades take. See

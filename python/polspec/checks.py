@@ -147,7 +147,7 @@ def check(
     ignore_nulls: bool = True,
 ) -> DeclaredCheck | Callable[[_CheckFunction], DeclaredCheck]:
     """Declares a function in a `FrameSpec` class body as one of its checks,
-    named after the function. *Added in 1.7.*
+    named after the function.
 
     The function takes no arguments and returns the condition each row must
     satisfy: a Polars expression, or a predicate built with `polspec.col()`,

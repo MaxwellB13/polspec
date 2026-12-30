@@ -33,9 +33,7 @@ There are two ways in, with the same options and the same defaults.
 By default each *imitates* the data, as a stand-in for it needs, and
 `describe=True` *describes* it, as a contract a person reads and edits
 needs. `polspec schema infer` on the command line does the same, with
-`--describe`. *Since 2.0. In 1.x, `from_dataframe` and `schema infer`
-described by default, and `schema infer` rounded (see
-[Rounding](#rounding)).*
+`--describe`.
 
 ### Imitate: the default
 
@@ -139,8 +137,7 @@ time to the second. A step rounds to its multiples: `round_bounds=1000`,
 `round_rates=0.01`. Bounds always round outward and rates up, within what the
 dtype holds, so the data a spec was inferred from still passes it. The
 default is exact, `polspec schema infer` included: `--round-bounds auto
---round-rates auto` rounds there. *Since 2.0. In 1.x, `schema infer`
-rounded `auto` by default.*
+--round-rates auto` rounds there.
 
 ## Data read as text
 
@@ -165,8 +162,6 @@ print(spec.schema())
 ```text
 Schema({'loan_id': Int64, 'LGD': Float64, 'opened': Date})
 ```
-
-*Added in 1.2.*
 
 A column is read as the first of `Boolean` (`true` or `false`, in any
 case), `Int64`, `Float64`, `Date` and `Datetime` that every value parses as
@@ -196,7 +191,6 @@ The formats tried are `30 Sep 2031`, `30 September 2031`, `30-Sep-2031`,
 and a time alone. A format fits when every value parses with it and
 writes back as the text it came from, a month name in any case: so
 `30 Feb 2031` fits nothing. Digits alone, such as `20310930`, are a number.
-*Added in 1.6.*
 
 Two formats that both fit and read the values differently are no fit:
 `01/02/2031` is the first of February one way round and the second of
@@ -289,7 +283,6 @@ Customers
 It takes every option `profile` does, applied to each table, and `keys=`
 to declare keys rather than find them. [Related
 tables](synthesizing.md#related-tables) says how a key is found.
-*Added in 1.5.*
 
 ## From the command line
 

@@ -102,7 +102,8 @@ def load_module(
     return module
 
 
-def _is_registry_file(path: Path) -> bool:
+def is_registry_file(path: Path) -> bool:
+    """Whether a YAML file holds a registry -- a `specs:` key -- not a spec."""
     import yaml
 
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -174,8 +175,6 @@ class Registry:
         >>> wider = registry["Orders"].with_columns({"qty": ColSpec(pl.Int64, bounds=(1, 20))})
         >>> registry.replace(wider)["Orders"]["qty"].bounds
         Bound(min=1, max=20)
-
-        *Added in 1.6.*
         """
         table = as_table_spec(spec)
         if table.name not in self._specs:
@@ -277,7 +276,7 @@ class Registry:
         for path in _spec_files(paths):
             if path.suffix == ".py":
                 found = cls.from_module(load_module(path))
-            elif _is_registry_file(path):
+            elif is_registry_file(path):
                 found = serialization.registry_from_yaml(path, strict=strict)
             else:
                 found = cls(
@@ -620,11 +619,10 @@ class Registry:
 
         `fixed` pins columns spec by spec, `{Orders: {"status": "PAID"}}`,
         each as `generate()` takes it; a child's foreign key draws from its
-        pinned parent's rows. *Added in 1.4.*
+        pinned parent's rows.
 
         `checks` keeps each spec's checks, as `generate()` does, by
         default; a child's foreign key draws from its parent's kept rows.
-        *Kept by default since 2.0; added in 1.7.*
         """
         return self._generate(
             self.names,

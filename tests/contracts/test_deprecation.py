@@ -84,10 +84,10 @@ def _deprecated_now() -> set[str]:
 
 def test_the_inventory_is_everything_that_warns():
     """The Stability page lists what is deprecated; a deprecation it leaves
-    out, or one it lists that no longer warns, fails here. 1.0 removed what
-    0.x deprecated, so it starts empty."""
+    out, or one it lists that no longer warns, fails here."""
     assert {_name(entry) for entry in _inventory()} == _deprecated_now()
 
 
 def test_a_deprecation_now_goes_at_the_next_major():
-    assert REMOVAL == "2.0"
+    major = int(polspec.__version__.split(".")[0])
+    assert f"{major + 1}.0" == REMOVAL

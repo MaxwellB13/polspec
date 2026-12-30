@@ -82,7 +82,7 @@ the heading, which otherwise uses the class name.
 
 A cell lists four choices whole; a longer list shows its first three and
 its count, so a wide table stays readable. `choices=` decides what happens
-to the rest, *added in 1.6.1*:
+to the rest:
 
 ```python
 class Bonds(FrameSpec):
@@ -132,7 +132,7 @@ class Described(FrameSpec):
     order_id = ColSpec(pl.Int64, unique=True, description="The order's number.")
 ```
 
-A class's docstring is its description, *added in 1.2*;
+A class's docstring is its description.
 `__description__` says it instead, and wins when a class has both — for a
 docstring written for whoever maintains the class rather than whoever reads
 the data. A subclass inherits neither, since it describes another table; its
@@ -208,7 +208,14 @@ diagram, with each enum as an `<<enumeration>>`.
 ## Keeping generated docs current
 
 Both renderers are pure functions of the spec, so wiring them into a build or a
-pre-commit hook keeps the documentation honest:
+pre-commit hook keeps the documentation honest. From the shell (*since 2.5*):
+
+```bash
+polspec schema render specs/ -o docs/schema.md
+polspec schema render specs/ --mermaid -o docs/schema.mmd
+```
+
+Or from Python, a file a spec:
 
 <!-- docs: skip -->
 ```python

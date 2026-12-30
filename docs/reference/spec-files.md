@@ -6,7 +6,7 @@ the format. A test holds every table here to the reader's own field
 registry, so a key the reader accepts cannot be missing from this page.
 
 Every file starts with `version: 4` — `polspec.FORMAT_VERSION`, the format
-version that wrote it, and the only one polspec 2.0 reads. A file of an
+version that wrote it, and the only one it reads. A file of an
 older version is refused, naming it — polspec 1.x reads one and writes it
 back as version 4 — and one from a newer polspec is refused, naming the
 version it needs. A mapping with no `version` key is read as version 4. A key the reader does not
@@ -40,8 +40,7 @@ every key still at its default.
 Each key is the `ColSpec` field of the same name; see
 [ColSpec fields](colspec-fields.md) for what each means. A column with
 nothing but a dtype may be written as the dtype's name alone, `id: Int64`;
-polspec writes the long form, `id: {dtype: Int64}`, which 1.0 and 1.1 read
-too. *Added in 1.2.*
+polspec writes the long form, `id: {dtype: Int64}`.
 
 | Key | Written as |
 |:--|:--|
@@ -70,8 +69,8 @@ too. *Added in 1.2.*
 | `weights` | A list of numbers, one per choice |
 | `rules` | A list of rules |
 | `validators` | A list of checks, each over this column |
-| `derive` | An expression over other columns, written as a predicate is — see [Predicates](#predicates); *added in 1.4* |
-| `text_format` | A strftime string (`'%d %b %Y'`): how a date, datetime or time is written as text; *added in 1.6* |
+| `derive` | An expression over other columns, written as a predicate is — see [Predicates](#predicates) |
+| `text_format` | A strftime string (`'%d %b %Y'`): how a date, datetime or time is written as text |
 
 ### A rule
 
@@ -214,7 +213,7 @@ checks:
 ```
 
 A file holding neither reads as before, so these are not a new format
-version: a file could not hold a time or a duration at all until 0.13.0.
+version.
 
 ## Versions
 
@@ -231,5 +230,4 @@ A key added without changing another's meaning — `format`, `pattern`,
 not declare it holds no NaN — that a reader too old to know the key would
 not check: version 4 has that reader refuse the file by name instead of
 reading it more loosely than it was written. Every file carries the current
-version, so polspec 0.13 and earlier refuse every file 0.14.0 writes.
-Since 2.0, versions 1 to 3 are refused in turn; 1.x migrates them.
+version. Versions 1 to 3 are refused in turn; polspec 1.x migrates them.

@@ -9,8 +9,6 @@ a data source and a schema at once — and polspec names each step:
   what broke and shows the rows;
 - **`check_pipeline`** does all three in one call.
 
-*Added in 1.3.*
-
 The examples on this page test one pipeline:
 
 ```python
@@ -232,7 +230,7 @@ Each frame is `generate()` on a row count and a seed Hypothesis draws, so it
 meets its spec, follows its distributions, and costs what generating it
 costs. A failure shrinks to the fewest rows that still fail; the values come
 from the seed and do not shrink one by one. Hypothesis is not a dependency
-of polspec: install it to use `strategy`. *Added in 1.3.*
+of polspec: install it to use `strategy`.
 
 ## Edge cases
 
@@ -357,7 +355,7 @@ that page describes.
 
 ## A caveat, not a footnote
 
-A seed gives the same frame on every machine, and from 1.0 a minor release
+A seed gives the same frame on every machine, and a minor release
 changes it only to fix output that broke its own spec
 ([Stability](../explanation/stability.md#seeded-output)). Even so, assert
 the properties a test cares about — shape, referential integrity, which rows

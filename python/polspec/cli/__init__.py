@@ -11,6 +11,8 @@ parsing and templating, not new behaviour.
     polspec schema infer orders.parquet -o orders.py
     polspec schema infer orders.parquet -o -
     polspec schema new Orders -o orders.py
+    polspec schema render orders.yaml --markdown -o orders.md
+    polspec schema convert orders.yaml -o orders.py
     polspec test orders.yaml -o test_orders.py
     polspec validate orders.yaml orders.parquet --references Customers=customers.parquet
     polspec generate orders.yaml -n 1000 -o orders.parquet --seed 1
@@ -28,7 +30,12 @@ import sys
 from polspec.cli._data import _cmd_generate, _cmd_validate
 from polspec.cli._drift import _FAIL_ON, _cmd_diff, _cmd_drift
 from polspec.cli._profiling import add_profile_flags
-from polspec.cli._schema import _cmd_schema_infer, _cmd_schema_new
+from polspec.cli._schema import (
+    _cmd_schema_convert,
+    _cmd_schema_infer,
+    _cmd_schema_new,
+    _cmd_schema_render,
+)
 from polspec.cli._sources import _add_key_flags
 from polspec.cli._synthesize import add_synthesize_parser
 from polspec.cli._test import _cmd_test
@@ -67,8 +74,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _add_schema_parser(subparsers: argparse._SubParsersAction) -> None:
-    """`polspec schema infer` and `polspec schema new`."""
-    schema = subparsers.add_parser("schema", help="Create or infer a FrameSpec")
+    """`polspec schema infer`, `new`, `render` and `convert`."""
+    schema = subparsers.add_parser(
+        "schema", help="Create, infer, document or convert a FrameSpec"
+    )
     schema_sub = schema.add_subparsers(dest="schema_command", required=True)
 
     infer = schema_sub.add_parser(
@@ -100,6 +109,70 @@ def _add_schema_parser(subparsers: argparse._SubParsersAction) -> None:
     new.add_argument("name", help="Spec class name, e.g. Orders")
     new.add_argument("-o", "--output", required=True, help="Python file to write")
     new.set_defaults(func=_cmd_schema_new)
+
+    render = schema_sub.add_parser(
+        "render", help="Document a schema as Markdown, or draw it as a diagram"
+    )
+    _add_spec_source(render)
+    form = render.add_mutually_exclusive_group()
+    form.add_argument(
+        "--markdown",
+        action="store_true",
+        help="A data dictionary, one section a spec (the default)",
+    )
+    form.add_argument(
+        "--mermaid",
+        action="store_true",
+        help="A Mermaid entity-relationship diagram, with the keys between specs",
+    )
+    render.add_argument(
+        "--choices",
+        choices=("summary", "appendix", "full"),
+        help=(
+            "How --markdown shows a long list of choices: the first three and "
+            "the count, the same with every value listed at the end, or every "
+            "value in its cell (default: summary)"
+        ),
+    )
+    render.add_argument(
+        "-o",
+        "--output",
+        default="-",
+        help="File to write (default: '-', which prints it)",
+    )
+    render.set_defaults(func=_cmd_schema_render)
+
+    convert = schema_sub.add_parser(
+        "convert", help="Rewrite a schema: YAML as Python, or Python as YAML"
+    )
+    _add_spec_source(convert)
+    convert.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        help=(
+            "File to write: .yaml/.yml, or .py for a FrameSpec subclass each and, "
+            "for several, a Registry; '-' prints the YAML instead"
+        ),
+    )
+    convert.set_defaults(func=_cmd_schema_convert)
+
+
+def _add_spec_source(parser: argparse.ArgumentParser) -> None:
+    """What `schema render` and `schema convert` read."""
+    parser.add_argument(
+        "source",
+        help=(
+            "A .yaml/.yml spec or registry, a .py file defining specs, or a "
+            "directory of them"
+        ),
+    )
+    parser.add_argument(
+        "--class",
+        dest="cls",
+        metavar="NAME",
+        help="Only the spec of this name (default: every one)",
+    )
 
 
 def _add_test_parser(subparsers: argparse._SubParsersAction) -> None:

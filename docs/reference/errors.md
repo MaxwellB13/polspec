@@ -44,10 +44,8 @@ except PolspecError as exc:
 | `RegistryError` | A `Registry` is inconsistent: an unknown or duplicated spec name, a key whose target is not in it, a cycle, two specs disagreeing about a shared category |
 
 None is also a built-in error, so an `except ValueError` written for
-argument misuse does not swallow one. *Since 2.0; in 1.x each also
-inherited `ValueError`, `TypeError` or `LookupError`, and an `except
-ValueError` caught a spec's own complaint too. Catch `PolspecError`, or the
-subclass, instead.*
+argument misuse does not swallow one. Catch
+`PolspecError`, or the subclass, instead.
 
 Ordinary argument misuse is not a `PolspecError`. A negative row count, an
 unknown `method=`, a `batch_size` of zero, or the wrong object passed where a
@@ -82,7 +80,7 @@ through `report.rows(finding)`; structural ones describe the frame's shape.
 | `format` | row-level | a string value does not have the declared `format`; `details` name the format |
 | `pattern` | row-level | a string value does not match the declared `pattern`; `details` carry it |
 | `rule` | row-level | a row matched a `ColRule` but holds a value it does not allow, or none where it asks for one |
-| `derived` | row-level | a derived column's value is not its `derive` expression's (a float, within a relative 1e-9); *added in 1.4* |
+| `derived` | row-level | a derived column's value is not its `derive` expression's (a float, within a relative 1e-9) |
 | `validator` | row-level | a `ColSpec.validators` predicate is false |
 | `unique` | row-level | a `unique=True` column holds duplicates |
 | `unique_together` | row-level | a composite key holds duplicate combinations |

@@ -157,6 +157,7 @@ Drift: 0 breaking, 2 compatible, DataFrame against 'Orders'
 ```bash
 polspec schema infer orders.csv -o orders_spec.py
 polspec schema infer customers.csv orders.csv -o shop.yaml   # a registry, keys found
+polspec schema render shop.yaml --mermaid -o shop.mmd        # or --markdown
 polspec validate orders_spec.py orders.csv --failing rejected.csv
 polspec drift orders_spec.py orders.csv --markdown
 polspec generate orders_spec.py -n 1000000 -o fixture.parquet --seed 1

@@ -223,8 +223,6 @@ lines = Lines.generate(1_000, seed=1)
 Lines.validate(lines)
 ```
 
-*Added in 1.4.*
-
 - **Generation** computes a derived column after every column it reads:
   rules, foreign keys and [`fixed=`](generating.md#pinning-columns-fixed)
   pins included, and derived columns too, as `net` reads `total`. It casts
@@ -268,7 +266,7 @@ is what an error message points at.
 ### A check as a function — `@check`
 
 A check can be written as a function in the class body instead, named
-after the function. *Added in 1.7.*
+after the function.
 
 ```python
 from polspec import check
@@ -487,8 +485,6 @@ rows are refused, since the bounds don't hold enough values. Leave out
 
 An empty file passes every claim about its rows, as there are none to break.
 `__rows__` says how many a table may hold, either end open.
-
-*Added in 1.1.*
 
 ```python
 class Orders(FrameSpec):

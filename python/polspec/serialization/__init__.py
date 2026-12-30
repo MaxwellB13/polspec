@@ -99,8 +99,7 @@ class _Located:
 
 def _written(text: str, path: str | Path | None) -> str:
     """`text`, written to `path` too -- its folders made -- when one is
-    given. Every writer returns its text, as `to_markdown` always has.
-    *Since 2.0; 1.x returned None when it wrote a file.*"""
+    given. Every writer returns its text, as `to_markdown` always has."""
     if path is not None:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -310,8 +309,8 @@ def from_yaml(
 
     `catspec` is a CatSpec registry, or a path to one, used to resolve
     shared Enums and Categoricals; when omitted, a `categories:` key in the
-    file is loaded automatically, relative to the file. A file from an older
-    format version is migrated on the way in.
+    file is loaded automatically, relative to the file. A file of an older
+    format version is refused, naming it.
 
     Examples
     --------

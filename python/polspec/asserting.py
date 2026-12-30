@@ -98,8 +98,7 @@ def assert_valid(
     failed test rather than an error. The message names the spec, each
     finding by its key, and up to ten of the rows that fail, as a table.
 
-    The spec comes first, as for every verb. *Since 2.0; 1.x took
-    `(df, spec)`, which raises a `TypeError` saying so.*
+    The spec comes first, as for every verb.
 
     Parameters
     ----------

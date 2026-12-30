@@ -129,8 +129,6 @@ def profile_all(
     'Customers'
     >>> registry["Orders"]["customer_id"].bounds
     Bound(min=1, max=100)
-
-    *Added in 1.5.*
     """
     opts = profile_options(options, keywords, describe=describe)
     specs, _ = profiled_tables(frames, keys, opts)
@@ -209,7 +207,7 @@ def synthesize_all(
         validate against. It is `profile_all`'s, except that a key column
         is widened when a table gets more rows than its source has keys for
         -- at a `scale` above 1, say -- so `profile_all`'s own registry
-        would refuse the fake set on bounds. *Added in 1.7.*
+        would refuse the fake set on bounds.
     options : ProfileOptions, optional
         How every table is profiled -- or pass its fields as keywords.
 
@@ -232,8 +230,6 @@ def synthesize_all(
     >>> bigger, registry = synthesize_all(real, scale=2, seed=1, return_registry=True)
     >>> all(report.passed for report in registry.inspect_all(bigger).values())
     True
-
-    *Added in 1.5.*
     """
     fake, registry = synthesized_all(
         frames, n, scale=scale, seed=seed, keys=keys, options=options, **keywords

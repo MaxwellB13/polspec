@@ -1,8 +1,19 @@
-"""`polspec schema new` and `polspec schema infer`."""
+"""`polspec schema new`, `infer`, `render` and `convert`."""
 
 import polars as pl
+import pytest
 from helpers import run_cli, spec_for
-from polspec import ColSpec, FrameSpec
+from polspec import (
+    ColSpec,
+    ForeignKey,
+    FrameSpec,
+    Registry,
+    TableSpec,
+    from_yaml,
+    to_markdown,
+    to_mermaid,
+    to_yaml,
+)
 
 # ---------------------------------------------------------------------------
 # schema new
@@ -134,3 +145,147 @@ def test_schema_infer_py_output_is_ruff_formatted(sample_data, tmp_path):
     text = out.read_text(encoding="utf-8")
     assert "class Orders(FrameSpec):" in text
     assert "__columns__ = {" in text
+
+
+# ---------------------------------------------------------------------------
+# schema render and schema convert
+# ---------------------------------------------------------------------------
+
+
+def _shop() -> Registry:
+    """Two specs, a key between them, and a choice past Windows' code page."""
+    customers = TableSpec(
+        "Customers",
+        {"id": ColSpec(pl.Int64, bounds=(1, 99), unique=True)},
+        description="Everyone who has ordered.",
+    )
+    orders = TableSpec(
+        "Orders",
+        {
+            "customer_id": ColSpec(pl.Int64, bounds=(1, 99)),
+            "paid_in": ColSpec(
+                pl.Enum, choices=["\u20ac", "\u00a3", "$", "\u00a5", "\u20bf"]
+            ),
+        },
+        foreign_keys=[
+            ForeignKey(
+                "customer_id", references="Customers", ref_columns="id", skew=1.0
+            )
+        ],
+    )
+    return Registry(customers, orders)
+
+
+@pytest.fixture
+def shop_file(tmp_path):
+    path = tmp_path / "shop.yaml"
+    _shop().to_yaml(path)
+    return path
+
+
+def test_schema_render_prints_markdown_a_section_a_spec(shop_file, capsysbinary):
+    assert run_cli("schema", "render", shop_file) == 0
+    printed = capsysbinary.readouterr().out.decode("utf-8")
+    assert printed == "\n".join(to_markdown(spec) for spec in _shop().specs)
+    assert run_cli("schema", "render", shop_file, "--markdown") == 0
+    assert capsysbinary.readouterr().out.decode("utf-8") == printed
+
+
+def test_schema_render_draws_every_spec_and_the_keys_between(shop_file, tmp_path):
+    out = tmp_path / "docs" / "shop.mmd"
+    assert run_cli("schema", "render", shop_file, "--mermaid", "-o", out) == 0
+    assert out.read_text(encoding="utf-8") == _shop().to_mermaid()
+
+
+def test_schema_render_takes_one_spec_of_several(shop_file, tmp_path):
+    out = tmp_path / "orders.md"
+    given = ("schema", "render", shop_file, "--class", "Orders", "-o", out)
+    orders = _shop()["Orders"]
+    for mode in ("summary", "appendix", "full"):
+        assert run_cli(*given, "--choices", mode) == 0
+        assert out.read_text(encoding="utf-8") == to_markdown(orders, choices=mode)
+    assert run_cli(*given, "--mermaid") == 0
+    assert out.read_text(encoding="utf-8") == to_mermaid(orders)
+
+
+def test_schema_render_reads_a_directory(tmp_path, capsys):
+    folder = tmp_path / "specs"
+    for spec in _shop().specs:
+        to_yaml(spec, folder / f"{spec.name}.yaml")
+    assert run_cli("schema", "render", folder, "--mermaid") == 0
+    assert capsys.readouterr().out == _shop().to_mermaid()
+
+
+def _same_specs(got: Registry, wanted: Registry) -> None:
+    assert sorted(got.names) == sorted(wanted.names)
+    for name in wanted.names:
+        assert got[name] == wanted[name]
+
+
+def test_schema_convert_goes_to_python_and_back(shop_file, tmp_path, capsys):
+    module, back = tmp_path / "shop.py", tmp_path / "back.yaml"
+    assert run_cli("schema", "convert", shop_file, "-o", module) == 0
+    assert "Converted 2 spec(s)" in capsys.readouterr().out
+    _same_specs(Registry.discover(module), _shop())
+    assert run_cli("schema", "convert", module, "-o", back) == 0
+    _same_specs(Registry.from_yaml(back), _shop())
+
+
+def test_schema_convert_writes_one_spec_as_a_spec_file(shop_file, tmp_path):
+    one, module = tmp_path / "orders.yaml", tmp_path / "orders.py"
+    orders = _shop()["Orders"]
+    assert run_cli("schema", "convert", shop_file, "--class", "Orders", "-o", one) == 0
+    assert from_yaml(one) == orders
+    assert run_cli("schema", "convert", one, "-o", module) == 0
+    assert "Registry" not in module.read_text(encoding="utf-8")
+    _same_specs(Registry.discover(module), Registry(orders))
+
+
+def test_schema_convert_keeps_a_registry_file_of_one_spec_a_registry(tmp_path):
+    source, out = tmp_path / "a.yaml", tmp_path / "b.yaml"
+    Registry(_shop()["Customers"]).to_yaml(source)
+    assert run_cli("schema", "convert", source, "-o", out) == 0
+    assert Registry.from_yaml(out).names == ("Customers",)
+
+
+def test_schema_convert_to_a_dash_prints_the_yaml_and_only_it(shop_file, capsysbinary):
+    assert run_cli("schema", "convert", shop_file, "-o", "-") == 0
+    printed = capsysbinary.readouterr()
+    assert printed.out.decode("utf-8") == _shop().to_yaml()
+    assert printed.err == b""
+
+
+def test_schema_convert_says_what_yaml_cannot_hold(tmp_path, capsys):
+    source = tmp_path / "raw.py"
+    source.write_text(
+        "import polars as pl\n"
+        "from polspec import Check, ColSpec, FrameSpec\n"
+        "class Raw(FrameSpec):\n"
+        "    a = ColSpec(pl.Int64)\n"
+        "    __checks__ = [Check(pl.col('a').cum_sum() > 0, name='raw')]\n",
+        encoding="utf-8",
+    )
+    assert run_cli("schema", "convert", source, "-o", tmp_path / "raw.yaml") == 0
+    assert "warning: Raw declares 1 __checks__" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("convert", "shop.yaml", "-o", "shop.yaml"), "is the source"),
+        (("convert", "shop.yaml", "-o", "shop.json"), "don't know how to write"),
+        (("convert", "shop.yaml", "--class", "Nope", "-o", "x.py"), "no spec 'Nope'"),
+        (("convert", "gone.yaml", "-o", "x.py"), "no such file or directory"),
+        (("render", "shop.yaml", "--class", "Nope"), "no spec 'Nope'"),
+        (("render", "shop.yaml", "--mermaid", "--choices", "full"), "drop --mermaid"),
+    ],
+)
+def test_schema_render_and_convert_refuse_by_name(
+    args, message, shop_file, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    before = shop_file.read_bytes()
+    assert run_cli("schema", *args) == 1
+    assert message in capsys.readouterr().err
+    assert shop_file.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["shop.yaml"]

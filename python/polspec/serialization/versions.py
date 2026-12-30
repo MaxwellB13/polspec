@@ -1,14 +1,13 @@
 """Spec-file format versions: the one this polspec reads and writes, and
 the refusal of every other.
 
-A file records the version that wrote it under `version:`. polspec 2.0
-reads version 4 alone, as every release since 0.14.0 writes it. An older
+A file records the version that wrote it under `version:`. polspec
+reads and writes version 4 alone. An older
 file -- version 1, 2 or 3, from 0.13 and before -- is refused, naming its
 version: polspec 1.x reads one and writes it back as version 4. A newer
 file is refused, naming the version it needs. A mapping with no `version:`
 key, as a hand-written dict or a registry's inline `categories:` is, is
-read as the current format. *Since 2.0; 1.x migrated versions 1 to 3 as
-it read them.*
+read as the current format.
 
 The version history is in *Spec files*. What bumps the version is a key
 that changes meaning or shape -- or, as with version 4's
