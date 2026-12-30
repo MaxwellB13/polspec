@@ -37,6 +37,7 @@ they can change in any release, so code outside polspec should use only
 | `_options` | One way to take options -- an options object, keywords, or neither -- shared by `validate`, `inspect` and `drift` |
 | `expr` | `col()`: a small predicate language that evaluates like Polars and survives a trip through a file |
 | `_frozen` | `FrozenDict` -- the read-only mapping every spec and report holds, which pickles where `MappingProxyType` does not |
+| `_skew` | How unevenly a foreign key's parents share its rows: the skew behind their counts, from how often two rows have one parent -- shared by `drift` and `profile_all` |
 | `_text` | Text that holds another type: the type a text column's values all parse as, and the parsed values -- shared by profiling and validating |
 | `scalars` | The plain forms a spec file writes for the values YAML cannot hold -- a time, a duration -- shared by bounds, choices and predicate literals |
 | `string_formats` | Named string formats -- what each looks like, said once for generation and validation -- and `formats()`, the public list of them |

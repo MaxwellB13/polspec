@@ -62,7 +62,8 @@ class ProfileOptions:
         are real text, nor for numbers, dates or booleans written as text.
     weights : bool, default True
         Record each category's observed frequency, for categorical, enum and
-        boolean columns.
+        boolean columns -- and, for `profile_all`, the `skew` of each key it
+        finds.
     shape : bool, default True
         Fit the distribution each numeric or temporal column follows, so it
         generates that shape rather than uniformly between its extremes.

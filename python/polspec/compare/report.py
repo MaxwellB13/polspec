@@ -54,6 +54,7 @@ DriftCode = Literal[
     "frequencies_moved",
     "distribution_moved",
     "cardinality_moved",
+    "skew_moved",
     "constraint_added",
     "constraint_removed",
     "field_changed",

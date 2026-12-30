@@ -765,3 +765,154 @@ def test_every_parent_is_a_claim_of_its_own_to_diff_and_the_diagram():
     assert "Orders ||--|{ Lines" in to_mermaid(every)
     assert "Orders ||--o{ Lines" in to_mermaid(bare)
     assert "every parent at least once" in to_markdown(every)
+
+
+# ---------------------------------------------------------------------------
+# skew: a few parents have most of the rows
+# ---------------------------------------------------------------------------
+
+
+def _skewed(skew: float, order: ColSpec | None = None, **given) -> TableSpec:
+    return _lines(order, key={"every_parent": False, "skew": skew}, **given)
+
+
+_SKEWED = {
+    "by_rank": (_skewed(1.0), 20_000),
+    "slight": (_skewed(0.5), 20_000),
+    "steep": (_skewed(2.5), 20_000),
+    "fewer_rows_than_parents": (_skewed(1.0), 100),
+    "every_parent": (_lines(key={"skew": 1.0}), 20_000),
+    "nullable": (_skewed(1.0, _NULLABLE), 20_000),
+    "nullable_with_a_rule": (
+        _skewed(
+            1.0,
+            dataclasses.replace(
+                _NULLABLE, rules=[ColRule(when=col("qty") > 3, nullable=False)]
+            ),
+        ),
+        20_000,
+    ),
+    "composite": (
+        _lines(
+            _NULLABLE,
+            key={
+                "columns": ["order", "ref"],
+                "ref_columns": ["id", "ref"],
+                "every_parent": False,
+                "skew": 1.0,
+            },
+        ),
+        20_000,
+    ),
+    # One row in nine passes, so rows are read well past the frame's own.
+    "checked": (_skewed(1.0, checks=[Check(col("qty") > 8, name="big")]), 5_000),
+}
+
+
+@pytest.mark.parametrize("case", _SKEWED)
+def test_a_skewed_key_is_one_frame_however_it_is_read(case):
+    spec, rows = _SKEWED[case]
+    frame = generate(spec, rows, seed=1, references=_KNOWN)
+    assert inspect(spec, frame, references=_KNOWN).passed
+    assert drift(spec, frame).unchanged
+    batches = generate_batches(spec, rows, batch_size=997, seed=1, references=_KNOWN)
+    assert pl.concat(batches).equals(frame)
+    lazy = scan(spec, rows, seed=1, references=_KNOWN)
+    assert lazy.head(90).collect().equals(frame.head(90))
+    assert from_dict(to_dict(spec)) == spec
+
+
+def _per_order(frame: pl.DataFrame) -> list[int]:
+    return frame["order"].drop_nulls().unique_counts().sort(descending=True).to_list()
+
+
+@pytest.mark.parametrize("skew", [0.5, 1.0, 2.0])
+@pytest.mark.parametrize("every", [False, True])
+def test_the_parent_of_rank_k_has_rows_in_proportion_to_k_to_the_minus_skew(
+    skew, every
+):
+    rows = 200_000
+    spec = _lines(key={"skew": skew, "every_parent": every})
+    counts = _per_order(generate(spec, rows, seed=1, references=_KNOWN))
+    first = 500 if every else 0
+    whole = sum(k**-skew for k in range(1, 501))
+    for rank in (1, 2, 5):
+        wanted = (rows - first) * rank**-skew / whole + every
+        assert counts[rank - 1] == pytest.approx(wanted, rel=0.06)
+
+
+def test_which_parents_are_busy_is_random_and_the_seeds():
+    def busiest(seed: int) -> int:
+        frame = generate(_skewed(1.5), 5_000, seed=seed, references=_KNOWN)
+        return frame["order"].mode()[0]
+
+    assert busiest(1) == busiest(1)
+    assert len({busiest(seed) for seed in range(8)}) > 5
+
+
+@pytest.mark.parametrize("skew", [-1, float("inf"), float("nan"), True, "1"])
+def test_a_skew_is_a_number_from_zero_up(skew):
+    with pytest.raises(SpecError, match="skew must be a number"):
+        ForeignKey("a", references="P", skew=skew)
+
+
+def test_a_skew_is_refused_where_no_parent_can_have_more():
+    with pytest.raises(SpecError, match="skew on a unique column"):
+        _skewed(1.0, dataclasses.replace(_ID, unique=True))
+    with pytest.raises(SpecError, match="declare a Hierarchy"):
+        ForeignKey("a", references="self", skew=1)
+
+
+def test_drift_reports_a_skew_that_moved_and_validation_does_not():
+    for declared, actual in ((1.0, 0.0), (1.0, 0.5), (0.5, 1.2)):
+        spec = _skewed(declared)
+        frame = generate(_skewed(actual), 20_000, seed=1, references=_KNOWN)
+        assert inspect(spec, frame, references=_KNOWN).passed
+        (finding,) = drift(spec, frame).findings
+        assert (finding.code, finding.severity) == ("skew_moved", "compatible")
+        assert finding.key == "foreign_key:fk_order__Orders__skew"
+        assert finding.details["new"] == pytest.approx(actual, abs=0.06)
+        assert drift(spec, frame, skew_tolerance=1.0).unchanged
+        # A key that claims none is held to none.
+        assert drift(_skewed(0), frame).unchanged
+
+
+def test_too_few_rows_say_nothing_of_a_skew():
+    frame = generate(_skewed(0), 20_000, seed=1, references=_KNOWN)
+    for rows in (0, 1, 2):
+        assert drift(_skewed(1.0), frame.head(rows)).unchanged
+
+
+def test_a_skew_changed_is_a_field_changed_to_diff():
+    (finding,) = diff(_skewed(0), _skewed(1)).findings
+    assert (finding.code, finding.severity) == ("field_changed", "compatible")
+    assert finding.details == {"field": "skew", "old": 0.0, "new": 1.0}
+    assert "skew 1" in to_markdown(_skewed(1))
+
+
+# ---------------------------------------------------------------------------
+# a rule whose choices the key overwrites
+# ---------------------------------------------------------------------------
+
+
+def _ruled_key(rule: ColRule) -> TableSpec:
+    order = dataclasses.replace(_ID, nullable=True, rules=[rule])
+    return _lines(order, key={"every_parent": False})
+
+
+def test_a_rule_choosing_a_keyed_columns_values_warns_when_generated():
+    spec = _ruled_key(ColRule(when=col("qty") > 3, choices=[7]))
+    with pytest.warns(UserWarning, match="rule on 'order' chooses its values") as got:
+        generate(spec, 50, seed=1, references=_KNOWN)
+    assert [w.filename for w in got] == [__file__]
+    with pytest.warns(UserWarning, match="chooses its values") as got:
+        list(generate_batches(spec, 50, batch_size=10, references=_KNOWN))
+    assert len(got) == 1
+
+
+def test_a_rule_the_key_keeps_does_not_warn(recwarn):
+    kept = ColRule(when=col("qty") > 3, choices=[None])
+    generate(_ruled_key(kept), 50, seed=1, references=_KNOWN)
+    # Nor does one whose key is not filled.
+    generate(_ruled_key(ColRule(when=col("qty") > 3, choices=[7])), 50, seed=1)
+    assert not recwarn.list

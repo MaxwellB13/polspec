@@ -22,6 +22,7 @@ from typing import Any, Literal, Unpack, overload
 
 import polars as pl
 
+from polspec._skew import estimated
 from polspec.dtypes import dtype_value_limits
 from polspec.errors import GenerationError, SpecError
 from polspec.foreign_key import ForeignKey
@@ -91,7 +92,9 @@ def profile_all(
     so does a key that would close a cycle between tables. The child column
     of a key takes its parent's dtype and value claims, which are what
     generation fills it with, and keeps its own null rate and uniqueness;
-    its description says the key was inferred.
+    its description says the key was inferred. A key whose parents share its
+    rows unevenly, past what chance does, declares the `skew` they do
+    (`weights=False` declares none).
 
     Parameters
     ----------
@@ -180,8 +183,10 @@ def synthesize_all(
     source's as `synthesize` makes it. Every foreign key `profile_all`
     finds, or `keys` declares, holds in the fake set: a child row points
     at a fake parent row, never at a real one. Within a table, columns are
-    generated independently, as `synthesize` generates them, and parents
-    are drawn uniformly, so how many children each parent has is not kept.
+    generated independently, as `synthesize` generates them. How unevenly
+    parents share their children is kept, as each key's `skew`: a few fake
+    customers have most of the orders where a few real ones do, though not
+    in proportion to anything else about them. *Skew kept since 2.5.*
 
     Parameters
     ----------
@@ -364,6 +369,10 @@ def profiled_tables(
     declared = _declared(keys or {}, typed)
     found = {} if keys is False else _inferred(typed, declared)
     chosen = _acyclic(typed, declared, found)
+    if opts.weights:
+        chosen = {
+            name: [_skewed(key, typed) for key in keys] for name, keys in chosen.items()
+        }
     keyed = {
         name: _keyed(specs, name, chosen[name], typed[name].schema) for name in typed
     }
@@ -385,6 +394,7 @@ class _Key:
     parent: str
     parent_columns: tuple[str, ...]
     declared: ForeignKey | None = None
+    skew: float = 0.0
 
     @property
     def inferred(self) -> bool:
@@ -395,7 +405,10 @@ class _Key:
             return self.declared
         references = "self" if self.parent == self.table else self.parent
         return ForeignKey(
-            self.columns, references=references, ref_columns=self.parent_columns
+            self.columns,
+            references=references,
+            ref_columns=self.parent_columns,
+            skew=self.skew,
         )
 
     def label(self) -> str:
@@ -683,6 +696,26 @@ def _reaches(edges: Mapping[str, set[str]], start: str, goal: str) -> bool:
 # ---------------------------------------------------------------------------
 # The specs
 # ---------------------------------------------------------------------------
+
+
+# The significance a skew is found at, and the least worth declaring.
+_SKEW_SIGNIFICANCE = 0.001
+_LEAST_SKEW = 0.1
+
+
+def _skewed(key: _Key, typed: Mapping[str, pl.DataFrame]) -> _Key:
+    """`key` with how unevenly its parents share its rows: an inferred key
+    alone, as a declared one is taken as given, and not one into its own
+    table or on distinct values, which have none to declare."""
+    if not key.inferred or key.parent == key.table:
+        return key
+    child = typed[key.table][key.columns[0]].drop_nulls()
+    counts = child.unique_counts()
+    if counts.len() == child.len():
+        return key
+    parents = typed[key.parent].height
+    skew = round(estimated(counts, parents, _SKEW_SIGNIFICANCE), 2)
+    return dataclasses.replace(key, skew=skew) if skew >= _LEAST_SKEW else key
 
 
 def _keyed(

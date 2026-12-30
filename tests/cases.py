@@ -498,6 +498,24 @@ SHARED = TableSpec(
     ],
 )
 
+# 2.5: keys whose parents share the rows by a skew, with the nulls drawn, and
+# past a row each.
+SKEWED = TableSpec(
+    "SK",
+    {
+        "account": ColSpec(
+            pl.Int64, bounds=(1, 500), nullable=True, null_probability=0.1
+        ),
+        "payer": ColSpec(pl.Int64, bounds=(1, 500)),
+    },
+    foreign_keys=[
+        ForeignKey("account", references="P", ref_columns="id", skew=1.0),
+        ForeignKey(
+            "payer", references="P", ref_columns="id", skew=0.6, every_parent=True
+        ),
+    ],
+)
+
 # 2.3: a hierarchy over another table, its parent column keyed to it -- the
 # nodes with children drawn from the parent's keys, the others from the
 # child column's declaration.

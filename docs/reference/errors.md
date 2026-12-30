@@ -120,9 +120,10 @@ otherwise. See [Schema and data drift](../how-to/drift.md).
 | `frequencies_moved` | `drift` | compatible | a weighted column's frequencies have moved from its `weights` by at least `frequency_tolerance`, and significantly |
 | `distribution_moved` | `drift` | compatible | the values have moved from a sample drawn from the declared `distribution` by at least `distribution_tolerance`, and significantly |
 | `cardinality_moved` | `drift` | compatible | declared `choices`, `Enum` categories or extra values the data never holds, and at their declared share would not miss by chance — never a finite format's own codes |
+| `skew_moved` | `drift` | compatible | a foreign key's parents share its rows at a skew at least `skew_tolerance` from the `skew` it declares, and significantly; `details` carry both, and the busiest parent's share (*since 2.5*) |
 | `constraint_added` | `diff` | breaking | `unique`, a validator, rule, check, composite key, foreign key, its `every_parent`, hierarchy or `rows` present only in the new spec, or a column no longer `optional` |
 | `constraint_removed` | `diff` | compatible | the reverse, including a column made `optional` |
-| `field_changed` | `diff` | compatible | `tags`, `description`, `default`, `weights`, `distribution`, `distribution_params`, `null_probability`, `pattern` or `seed_name` differ, or a table's `description` |
+| `field_changed` | `diff` | compatible | `tags`, `description`, `default`, `weights`, `distribution`, `distribution_params`, `null_probability`, `pattern` or `seed_name` differ, a foreign key's `skew`, or a table's `description` |
 
 A struct's fields are compared by every row above, as columns are, and a
 finding about one is keyed by its path — `point.lat__domain` — with

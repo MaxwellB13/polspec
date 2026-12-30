@@ -110,10 +110,12 @@ def drawn_from_table(
     sorted `table` of physical values: `Float64`, interpolated, or
     `Int64` or `Int128`, stepped in whole units. The result has the table's dtype."""
 
-def child_starts(parents: int, children: int, seed: int) -> pl.Series:
+def child_starts(
+    parents: int, children: int, seed: int, each: bool, skew: float
+) -> pl.Series:
     """Where each parent's children start among `children` ranks, and where
-    the last's end (`UInt64`): every parent one, the rest shared out evenly
-    at random."""
+    the last's end (`UInt64`): `each` parent one, the rest shared out at
+    random, evenly or by `skew`."""
 
 def child_parents(
     starts: pl.Series, rows: int, seed: int, first: int, n: int

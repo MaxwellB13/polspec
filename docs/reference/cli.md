@@ -203,9 +203,9 @@ How a data file has moved relative to its schema.
 ```
 polspec drift [-h] [--all] [--sample N] [--significance P]
                      [--null-rate-tolerance F] [--frequency-tolerance F]
-                     [--distribution-tolerance F] [--no-unseen] [--max-samples N]
-                     [--json | --markdown] [--fail-on {breaking,any,none}]
-                     [--strict-dtypes] [--class NAME]
+                     [--distribution-tolerance F] [--skew-tolerance F] [--no-unseen]
+                     [--max-samples N] [--json | --markdown]
+                     [--fail-on {breaking,any,none}] [--strict-dtypes] [--class NAME]
                      spec data
 ```
 
@@ -219,6 +219,7 @@ polspec drift [-h] [--all] [--sample N] [--significance P]
 | `--null-rate-tolerance` `F` | The smallest move of a null rate or NaN share worth reporting (default: 0.05) |
 | `--frequency-tolerance` `F` | The smallest move of a weighted column's frequencies worth reporting, as total variation (default: 0.05) |
 | `--distribution-tolerance` `F` | The smallest move of a declared distribution worth reporting, as the KS distance (default: 0.05) |
+| `--skew-tolerance` `F` | The smallest move of a foreign key's skew worth reporting (default: 0.1) |
 | `--no-unseen` | Do not report declared values the data never holds |
 | `--max-samples` `N` | Offending values to carry per finding (default: 10) |
 | `--json` | Print the report as JSON |

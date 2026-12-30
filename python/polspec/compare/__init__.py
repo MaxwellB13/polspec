@@ -31,6 +31,7 @@ import polars as pl
 
 from polspec import frames
 from polspec._options import options_from
+from polspec._skew import moved
 from polspec.compare.data import Observed
 from polspec.compare.fields import Pair, compare_column, compare_table
 from polspec.compare.report import DriftCode, DriftFinding, DriftReport, Severity
@@ -83,6 +84,9 @@ class DriftOptions:
         The smallest move of a declared distribution worth reporting
         (`distribution_moved`), as the Kolmogorov-Smirnov distance between
         the values and a sample drawn from the declaration.
+    skew_tolerance : float, default 0.1
+        The smallest move of a foreign key's `skew` worth reporting
+        (`skew_moved`), as the difference between the two. *Added in 2.5.*
     unseen_values : bool, default True
         Whether to report declared `choices` or `Enum` categories the data
         never holds (`cardinality_moved`) -- each only when, at its declared
@@ -108,6 +112,7 @@ class DriftOptions:
     null_rate_tolerance: float = 0.05
     frequency_tolerance: float = 0.05
     distribution_tolerance: float = 0.05
+    skew_tolerance: float = 0.1
     unseen_values: bool = True
     strict_dtypes: bool = False
     max_samples: int = 10
@@ -121,6 +126,7 @@ class DriftOptions:
             "null_rate_tolerance",
             "frequency_tolerance",
             "distribution_tolerance",
+            "skew_tolerance",
         ):
             if not 0.0 <= getattr(self, name) <= 1.0:
                 raise ValueError(
@@ -141,6 +147,7 @@ class DriftKeywords(TypedDict, total=False):
     null_rate_tolerance: float
     frequency_tolerance: float
     distribution_tolerance: float
+    skew_tolerance: float
     unseen_values: bool
     strict_dtypes: bool
     max_samples: int
@@ -168,6 +175,43 @@ def _table_finding(
         columns=columns,
         details=details,
     )
+
+
+def _skew_findings(
+    table: TableSpec, frame: pl.DataFrame, opts: DriftOptions
+) -> list[DriftFinding]:
+    """Each foreign key that declares a skew the frame's rows do not have."""
+    findings = []
+    for fk in table.foreign_keys:
+        if not fk.skew or not all(name in frame.columns for name in fk.columns):
+            continue
+        keys = frame.select(frames.columns(fk.columns)).drop_nulls()
+        counts = keys.group_by(pl.all()).len(name=frames.fresh("rows", keys.columns))
+        rows = counts.to_series(counts.width - 1)
+        measured = moved(rows, fk.skew, every_parent=fk.every_parent)
+        if measured is None:
+            continue
+        found, p_value = measured
+        if p_value >= opts.significance or abs(found - fk.skew) < opts.skew_tolerance:
+            continue
+        busiest = rows.sort()[-1] / keys.height
+        findings.append(
+            _table_finding(
+                "skew_moved",
+                "compatible",
+                f"foreign_key:{fk.name}__skew",
+                f"ForeignKey {fk.name!r}: its parents share its rows at a skew of "
+                f"about {found:.2f}, declared {fk.skew:g}; the busiest has "
+                f"{busiest:.1%} of them. Declare the skew it has, or fix the source",
+                fk.columns,
+                old=fk.skew,
+                new=round(found, 2),
+                busiest_share=busiest,
+                p_value=p_value,
+                tolerance=opts.skew_tolerance,
+            )
+        )
+    return findings
 
 
 def diff(
@@ -306,7 +350,8 @@ def drift(
     data still validates; the declaration has stopped describing it well.
 
     Uniqueness, composite keys, foreign keys and checks are not measured
-    here; they are pass/fail claims that `validate()` already reports.
+    here; they are pass/fail claims that `validate()` already reports. A
+    foreign key's `skew` is no such claim, and is.
 
     Examples
     --------
@@ -381,6 +426,8 @@ def drift(
                 )
             )
         )
+
+    findings.extend(_skew_findings(table, frame, opts))
 
     return DriftReport(
         kind="drift",

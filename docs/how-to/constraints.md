@@ -587,6 +587,48 @@ at fault, so it is a finding about the whole frame, like a wrong row count.
 - **A key into the spec's own rows** can't have it: every row would need another
   pointing at it.
 
+### A few parents with most of the rows
+
+*Since 2.5.* Drawn evenly, every parent has about the same number of rows. Real
+tables are rarely like that: a few customers place most of the orders. `skew`
+says how uneven the shares are:
+
+```python
+class Purchases(FrameSpec):
+    basket_id = ColSpec(pl.Int64, bounds=(1, 10_000))
+
+    __foreign_keys__ = [
+        ForeignKey("basket_id", references=Baskets, ref_columns="id", skew=1.0),
+    ]
+
+purchases = Purchases.generate(50_000, seed=2, references={Baskets: baskets})
+```
+
+The parent ranked *k* gets rows in proportion to `1 / k**skew`, a Zipf
+distribution. Which parents rank first is random. Among 1,000 parents:
+
+| `skew` | The busiest parent has | The busiest ten have |
+|:--|--:|--:|
+| `0` (default) | 0.1% | 1% |
+| `0.5` | 1.6% | 8% |
+| `1` | 13% | 39% |
+| `1.5` | 39% | 78% |
+
+`skew` says how the data is spread, not what is valid, so `validate()` ignores it,
+and `drift()` reports data that has moved away from it (`skew_moved`).
+[`profile_all` and `synthesize_all`](synthesizing.md#related-tables) find it in real
+tables. With `every_parent=True`, each parent gets one row first and the skew
+shares out the rest. Like `weights`, it can't be used on a `unique` column. Nor
+can it on a key into the spec's own rows, where a
+[`Hierarchy`](hierarchies.md) sets how many children each node has.
+
+### Rules on a key column
+
+The key fills its column after any rules on it have run. It leaves nulls alone, so
+`ColRule(..., nullable=False)` and `choices=[None]` work: they say which rows have
+a parent. A rule that chooses other values is overwritten, so `generate()` warns
+that its rows may break the rule (*since 2.5*).
+
 With several related specs, a [`Registry`](registry.md) does the walk:
 `Registry(Customers, Orders, OrderLines).generate_all(1_000, seed=1)` generates
 parents first and threads each into its children, and `validate_all` checks

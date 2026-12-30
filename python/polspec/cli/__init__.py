@@ -388,6 +388,15 @@ def _add_drift_parser(subparsers: argparse._SubParsersAction) -> None:
         ),
     )
     drift_parser.add_argument(
+        "--skew-tolerance",
+        type=float,
+        metavar="F",
+        help=(
+            "The smallest move of a foreign key's skew worth reporting "
+            f"(default: {_drift_default('skew_tolerance')})"
+        ),
+    )
+    drift_parser.add_argument(
         "--no-unseen",
         action="store_true",
         help="Do not report declared values the data never holds",

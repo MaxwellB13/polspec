@@ -27,6 +27,20 @@ page promises; before 1.0, a minor version could break any of them.
   parents with none as a new structural finding, `childless_parent`. It is
   off unless asked for, and moves no seeded output. See
   [Every parent at least once](https://maxwellb13.github.io/polspec/how-to/constraints/#every-parent-at-least-once).
+- **A foreign key can be skewed**, so a few parents have most of the rows, as
+  in real tables. `ForeignKey(..., skew=1.0)` shares rows out by a Zipf
+  distribution, the same in batches and scans. `drift()` reports data that
+  has moved from it, as `skew_moved`, by at least the new `skew_tolerance`
+  (`--skew-tolerance`). It is off unless asked for, and moves no seeded
+  output. See
+  [A few parents with most of the rows](https://maxwellb13.github.io/polspec/how-to/constraints/#a-few-parents-with-most-of-the-rows).
+- **`profile_all()` and `synthesize_all()` keep a key's skew.** Where a few
+  customers place most of the orders, a few fake customers now do too. So
+  the same seed gives a different fake set for such tables; what profiling
+  finds is not part of the seed promise.
+- **A warning when a rule can't hold on a foreign-key column.** A rule with
+  `choices` there is overwritten by the parent's values, so the frame could
+  fail its own spec without a word. `generate()` now says so.
 
 ### Performance
 

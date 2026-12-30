@@ -374,12 +374,19 @@ fn u64_values(series: &PySeries) -> PyResult<Vec<u64>> {
 }
 
 /// Where each parent's children start among `children` ranks, and where the
-/// last's end (`UInt64`, one longer than the parents): every parent one, and
-/// the rest shared out evenly at random (`children::starts`).
+/// last's end (`UInt64`, one longer than the parents): `each` parent one, and
+/// the rest shared out at random, evenly or by `skew` (`children::starts`).
 #[pyfunction]
-fn child_starts(py: Python<'_>, parents: u64, children: u64, seed: u64) -> PyResult<PySeries> {
+fn child_starts(
+    py: Python<'_>,
+    parents: u64,
+    children: u64,
+    seed: u64,
+    each: bool,
+    skew: f64,
+) -> PyResult<PySeries> {
     let starts = py
-        .detach(|| children::starts(parents, children, seed))
+        .detach(|| children::starts(parents, children, seed, each, skew))
         .map_err(PyValueError::new_err)?;
     let series = UInt64Chunked::from_vec(PlSmallStr::from_static("start"), starts);
     Ok(PySeries(series.into_series()))

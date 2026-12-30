@@ -1130,19 +1130,38 @@ def _compare_foreign_keys(old: TableSpec, new: TableSpec) -> list[DriftFinding]:
     def identity(fk: Any) -> tuple:
         return (fk.name, fk.columns, fk.references, fk.ref_columns)
 
-    return _table_named(
-        "foreign_key",
-        [identity(fk) for fk in old.foreign_keys],
-        [identity(fk) for fk in new.foreign_keys],
-        lambda fk: fk[0],
-        lambda fk: fk[1],
-    ) + _table_named(
-        # A claim of its own: asking it of a key kept adds it, and no more.
-        "every_parent",
-        [identity(fk) for fk in old.foreign_keys if fk.every_parent],
-        [identity(fk) for fk in new.foreign_keys if fk.every_parent],
-        lambda fk: fk[0],
-        lambda fk: fk[1],
+    skews = {identity(fk): fk.skew for fk in old.foreign_keys}
+    return (
+        _table_named(
+            "foreign_key",
+            [identity(fk) for fk in old.foreign_keys],
+            [identity(fk) for fk in new.foreign_keys],
+            lambda fk: fk[0],
+            lambda fk: fk[1],
+        )
+        + _table_named(
+            # A claim of its own: asking it of a key kept adds it, and no more.
+            "every_parent",
+            [identity(fk) for fk in old.foreign_keys if fk.every_parent],
+            [identity(fk) for fk in new.foreign_keys if fk.every_parent],
+            lambda fk: fk[0],
+            lambda fk: fk[1],
+        )
+        + [
+            DriftFinding(
+                code="field_changed",
+                severity="compatible",
+                key=f"foreign_key:{fk.name}__skew",
+                message=(
+                    f"foreign_key {fk.name!r}: skew changed from {before:g} to {fk.skew:g}"
+                ),
+                columns=fk.columns,
+                details={"field": "skew", "old": before, "new": fk.skew},
+            )
+            for fk in new.foreign_keys
+            # A key added or retargeted is one to begin with.
+            if (before := skews.get(identity(fk), fk.skew)) != fk.skew
+        ]
     )
 
 

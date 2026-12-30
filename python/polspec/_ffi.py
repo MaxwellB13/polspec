@@ -90,12 +90,16 @@ def permuted_at(domain: int, seed: int, indices: pl.Series) -> pl.Series:
         raise GenerationError(str(exc)) from exc
 
 
-def child_starts(parents: int, children: int, seed: int) -> pl.Series:
+def child_starts(
+    parents: int, children: int, seed: int, *, each: bool, skew: float
+) -> pl.Series:
     """Where each of `parents` parents' children start among `children`
-    ranks, and where the last's end: every parent has one, and the rest are
-    shared out evenly at random. Too few children is a `GenerationError`."""
+    ranks, and where the last's end: with `each`, every parent has one, and
+    the rest are shared out at random -- evenly, or by `skew`, the parent of
+    rank `k` in proportion to `1 / k**skew`. Too few children is a
+    `GenerationError`."""
     try:
-        return _extension().child_starts(parents, children, seed)
+        return _extension().child_starts(parents, children, seed, each, skew)
     except ValueError as exc:
         raise GenerationError(str(exc)) from exc
 

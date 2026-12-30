@@ -32,6 +32,7 @@ from polspec.generation.passes.foreign_keys import (
     apply_foreign_key,
     apply_shared_out,
     apply_windowed_self_key,
+    is_shared_out,
     parent_keys_of,
     shared_out,
 )
@@ -56,7 +57,7 @@ from polspec.sizing import estimated_size
 from polspec.spec import ColSpec
 from polspec.tablespec import TableSpec
 
-__all__ = ["Blocks", "Call", "check_every_parent"]
+__all__ = ["Blocks", "Call", "check_shared_out"]
 
 Runner = Callable[[pl.DataFrame], pl.DataFrame]
 
@@ -79,7 +80,7 @@ class Call:
     cartesian: bool = False
     cycles: int = 0
     self_references: int = 0
-    # How each key with `every_parent=True` shares the frame out, by the key
+    # How each key that says (`is_shared_out`) shares the frame out, by the key
     # and the frame's length: settled once, for every window.
     _shared: dict[tuple[str, int], SharedOut] = field(default_factory=dict)
 
@@ -121,19 +122,19 @@ class Call:
         return call, _passed(_Window(call, 0, coverage=True), drawn)
 
 
-def check_every_parent(call: Call) -> None:
-    """Refuses, before a row is made, a key with `every_parent=True` whose
-    parents cannot each have a row."""
+def check_shared_out(call: Call) -> None:
+    """Refuses, before a row is made, a key whose rows cannot be shared out as
+    it says: fewer of them than `every_parent` needs, or a hierarchy's."""
     in_tree = {fk.name for fk in hierarchy_keys(call.spec) if fk is not None}
     for fk in call.spec.foreign_keys:
-        keys = call.parents.keys(fk) if fk.every_parent else None
+        keys = call.parents.keys(fk) if is_shared_out(fk) else None
         if keys is None:
             continue
         if fk.name in in_tree:
             raise GenerationError(
-                f"ForeignKey '{fk.name}' has every_parent=True on a column "
-                f"{call.spec.name}'s __hierarchy__ writes, which draws a key a "
-                "node and not every key. Drop every_parent, or the hierarchy."
+                f"ForeignKey '{fk.name}' has every_parent or a skew on a column "
+                f"{call.spec.name}'s __hierarchy__ writes, which gives its nodes "
+                "children by its own branching. Drop them, or the hierarchy."
             )
         call.shared_out(fk, keys.height)
 
@@ -289,7 +290,7 @@ def _keyed(df: pl.DataFrame, *, window: _Window, fk: ForeignKey) -> pl.DataFrame
     keys = window.call.parents.keys(fk) if df.height else None
     if keys is None:
         return df
-    if fk.every_parent:
+    if is_shared_out(fk):
         shared = window.call.shared_out(fk, keys.height)
         return apply_shared_out(df, fk, keys, shared, row_offset=window.offset)
     name = f"fk:{fk.name}"
