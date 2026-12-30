@@ -184,7 +184,7 @@ Orders.validate(kept)                 # passes
 
 Some findings are *structural*: they judge the frame as a whole, not
 particular rows — an extra or missing column, a wrong dtype, a foreign key
-with no parent supplied, a row count outside `__rows__`. They have no rows
+with no parent supplied, a parent with no row, a row count outside `__rows__`. They have no rows
 to return, and `passing_rows()` refuses to answer until they are fixed. (A
 `dtype` finding about values the declared dtype cannot hold, keyed
 `<column>__dtype_range`, is the exception: it has rows.) The full list of

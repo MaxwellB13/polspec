@@ -14,6 +14,7 @@
 //! - `unique.rs` -- filling a column whose values must all differ.
 //! - `permute.rs` -- the keyed permutation behind both, and behind a unique
 //!   foreign key's pick of parent rows.
+//! - `children.rs` -- a foreign key's rows shared out so every parent has one.
 //! - `assemble.rs` -- a `List` column from its lengths and elements, and a
 //!   `Decimal` from its physical integers.
 //! - `order.rs` -- a column drawn in order, each row from its position.
@@ -21,6 +22,7 @@
 mod alias;
 mod assemble;
 mod chars;
+mod children;
 mod dist;
 mod format;
 mod math;
@@ -371,6 +373,39 @@ fn u64_values(series: &PySeries) -> PyResult<Vec<u64>> {
     Ok(values.into_no_null_iter().collect())
 }
 
+/// Where each parent's children start among `children` ranks, and where the
+/// last's end (`UInt64`, one longer than the parents): every parent one, and
+/// the rest shared out evenly at random (`children::starts`).
+#[pyfunction]
+fn child_starts(py: Python<'_>, parents: u64, children: u64, seed: u64) -> PyResult<PySeries> {
+    let starts = py
+        .detach(|| children::starts(parents, children, seed))
+        .map_err(PyValueError::new_err)?;
+    let series = UInt64Chunked::from_vec(PlSmallStr::from_static("start"), starts);
+    Ok(PySeries(series.into_series()))
+}
+
+/// The parent of each of rows `first..first + n` of a frame of `rows`, by
+/// the ranks `starts` gives each parent (`UInt32`), null for a row with none
+/// (`children::parents`).
+#[pyfunction]
+fn child_parents(
+    py: Python<'_>,
+    starts: PySeries,
+    rows: u64,
+    seed: u64,
+    first: u64,
+    n: u64,
+) -> PyResult<PySeries> {
+    let starts = u64_values(&starts)?;
+    let parents = py
+        .detach(|| children::parents(&starts, rows, seed, first, n))
+        .map_err(PyValueError::new_err)?;
+    let mut series: UInt32Chunked = parents.into_iter().collect();
+    series.rename(PlSmallStr::from_static("parent"));
+    Ok(PySeries(series.into_series()))
+}
+
 /// Positions `start..start + n` of the permutation of a composite key's
 /// product space, as one `UInt64` index column per member.
 #[pyfunction]
@@ -495,6 +530,8 @@ fn _polspec(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(composite_indices, m)?)?;
     m.add_function(wrap_pyfunction!(decimal_from_physical, m)?)?;
     m.add_function(wrap_pyfunction!(list_from_lengths, m)?)?;
+    m.add_function(wrap_pyfunction!(child_starts, m)?)?;
+    m.add_function(wrap_pyfunction!(child_parents, m)?)?;
     m.add_function(wrap_pyfunction!(generate_dataframe, m)?)?;
     m.add_function(wrap_pyfunction!(distribution_params, m)?)?;
     m.add_function(wrap_pyfunction!(distributions, m)?)?;

@@ -162,7 +162,9 @@ def check_shortfalls(spec: TableSpec, parents: Parents, rows: int) -> None:
     """
     in_tree = {fk.name for fk in hierarchy_keys(spec) if fk is not None}
     for fk in spec.foreign_keys:
-        keys = None if fk.name in in_tree else parents.keys(fk)
+        if fk.name in in_tree or fk.every_parent:
+            continue  # the hierarchy's to measure, or `shared_out`'s
+        keys = parents.keys(fk)
         if keys is None:
             continue
         shortfall = unique_parent_shortfall(fk, spec.columns, keys.height, rows)

@@ -34,9 +34,8 @@ def foreign_keys(spec: TableSpec) -> None:
         prior = seen.get(fk.name)
         if prior is not None and prior != fk:
             raise SpecError(
-                f"Duplicate ForeignKey name {fk.name!r} on {spec.name} "
-                "points at two different targets/columns. Give each "
-                "ForeignKey a distinct name."
+                f"Duplicate ForeignKey name {fk.name!r} on {spec.name}: two keys "
+                "have it and differ. Give each a distinct name, or drop one."
             )
         seen[fk.name] = fk
         _key(spec, fk)

@@ -38,7 +38,7 @@ from polspec.generation.parents import (
     warn_unused,
 )
 from polspec.generation.pins import Pins, checked_pins
-from polspec.generation.window import Blocks, Call
+from polspec.generation.window import Blocks, Call, check_every_parent
 from polspec.sizing import estimated_size
 from polspec.spec import ColSpec
 from polspec.tablespec import (
@@ -245,8 +245,8 @@ def generate(
     rows all pass is the frame `checks=False` gives. Rates a check reads --
     a null rate, a weight -- become rates among the rows that pass.
 
-    Some checks cannot be kept: beside a hierarchy or a key into the spec's
-    own rows, under `method="cartesian"`, with a pin of all `n` values, and
+    Some checks cannot be kept: beside a hierarchy, a key into the spec's
+    own rows or one with `every_parent=True`, under `method="cartesian"`, with a pin of all `n` values, and
     a check that rejects nearly every row. The default (`checks=None`) then
     generates the frame `checks=False` gives and warns, naming why;
     `checks=True` refuses instead -- a `SpecError`, or a `GenerationError`
@@ -322,7 +322,7 @@ def _prepared(
     # Points at the line that called the verb: this frame, the verb's, its.
     warn_unused(spec, parents, stacklevel=3)
     check_overlaps(spec, parents)
-    return Call(
+    call = Call(
         spec,
         _frame_seed(seed),
         frame_rows,
@@ -332,6 +332,11 @@ def _prepared(
         cycles=cycles,
         self_references=self_references,
     )
+    # A coverage set can hold more rows than were asked for, so what it can
+    # share out is known only once it is built.
+    if frame_rows and not call.cartesian:
+        check_every_parent(call)
+    return call
 
 
 def ordered(frame: pl.DataFrame, spec: TableSpec) -> pl.DataFrame:

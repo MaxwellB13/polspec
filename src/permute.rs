@@ -211,9 +211,23 @@ pub fn window(domain: u64, seed: u64, start: u64, n: u64) -> Result<Vec<u64>, St
         return Ok(Vec::new());
     }
     let permutation = Permutation::new(domain as u128, seed);
-    let mut out = vec![0u128; (end - start) as usize];
-    permutation.apply_run(start as u128, &mut out);
-    Ok(out.into_iter().map(|i| i as u64).collect())
+    let mut out = vec![0u64; (end - start) as usize];
+    out.par_chunks_mut(PAR_MIN)
+        .enumerate()
+        .for_each(|(task, out)| {
+            let mut at = start as u128 + (task * PAR_MIN) as u128;
+            // Small, as it is on the stack: a waiting task runs others above it.
+            let mut indices = [0u128; RUN];
+            for run in out.chunks_mut(RUN) {
+                let indices = &mut indices[..run.len()];
+                permutation.apply_run(at, indices);
+                at += run.len() as u128;
+                for (slot, &index) in run.iter_mut().zip(indices.iter()) {
+                    *slot = index as u64;
+                }
+            }
+        });
+    Ok(out)
 }
 
 /// The permutation of `[0, domain)` that `seed` keys, at each of `indices`
@@ -242,7 +256,7 @@ pub fn at(domain: u64, seed: u64, indices: &[u64]) -> Result<Vec<u64>, String> {
 const PAR_MIN: usize = 4_096;
 
 #[inline]
-fn uniform_key(seed: u64) -> u64 {
+pub(crate) fn uniform_key(seed: u64) -> u64 {
     mix(seed ^ 0xA076_1D64_78BD_642F)
 }
 
@@ -253,7 +267,7 @@ fn uniform_key(seed: u64) -> u64 {
 /// 64-bit hash scaled by multiply-and-shift, so each index is within
 /// `size / 2^64` of uniform.
 #[inline]
-fn uniform(key: u64, position: u64, size: u64) -> u64 {
+pub(crate) fn uniform(key: u64, position: u64, size: u64) -> u64 {
     let h = mix(key ^ mix(position.wrapping_add(0x9E37_79B9_7F4A_7C15)));
     ((h as u128 * size as u128) >> 64) as u64
 }

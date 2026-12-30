@@ -7,15 +7,23 @@ Internal: not part of the public API.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 import polars as pl
 
 from polspec import frames
-from polspec._ffi import column_plan, permuted_indices
+from polspec._ffi import (
+    child_parents,
+    child_starts,
+    column_plan,
+    permuted_indices,
+)
 from polspec._ffi import generate_dataframe as _generate_dataframe
 from polspec.errors import GenerationError
 from polspec.foreign_key import ForeignKey
 from polspec.generation.engine import unique_at
+from polspec.generation.order import null_count
+from polspec.generation.seeds import pass_seed
 from polspec.spec import ColSpec
 
 
@@ -111,6 +119,94 @@ def unique_parent_shortfall(
         f"the referenced parent offers only {distinct} distinct value(s) for "
         f"{rows} row(s). Every value has to come from the parent and no two may "
         "repeat, so generate more parent rows, or fewer of these."
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SharedOut:
+    """A frame's rows shared out among a key's parents, every parent at least
+    one (`every_parent=True`): `starts` holds where each parent's children
+    start among the frame's ranks, and `seed` keys the permutation that gives
+    each row its rank. A row past the last parent's ranks is null."""
+
+    starts: pl.Series
+    rows: int
+    seed: int
+
+    def picks(self, row_offset: int, n: int) -> pl.Series:
+        """The parent each of rows `[row_offset, row_offset + n)` takes."""
+        return child_parents(self.starts, self.rows, self.seed, row_offset, n)
+
+
+def shared_out(
+    fk: ForeignKey,
+    columns: Mapping[str, ColSpec],
+    parents: int,
+    rows: int,
+    seed: int,
+) -> SharedOut:
+    """How `rows` rows are shared out among `fk`'s `parents` keys, or a
+    `GenerationError` saying why every parent cannot have one.
+
+    The pass owns the column's nulls, at exactly its declared rate: a null
+    left where the engine drew it could be a parent's only row. So it
+    refuses nulls something else places."""
+    says = f"ForeignKey '{fk.name}' has every_parent=True"
+    local = [columns[c] for c in fk.columns]
+    nullable = [c for c in fk.columns if columns[c].nullable]
+    if parents == 0:
+        raise GenerationError(
+            f"ForeignKey '{fk.name}' cannot generate values: the referenced "
+            f"parent has no non-null rows for columns {list(fk.ref_columns)}"
+        )
+    if nullable and len(local) > 1:
+        raise GenerationError(
+            f"{says} over several columns, of which {nullable} are nullable: each "
+            "draws its nulls apart, and one null leaves a parent without the row. "
+            "Declare them nullable=False."
+        )
+    if nullable and local[0].rules:
+        raise GenerationError(
+            f"{says}, so it says which rows of {nullable[0]!r} are null, and the "
+            "column's rules say so too. Drop the rules, or every_parent."
+        )
+    children = rows - null_count(local[0], rows)
+    if children < parents:
+        share = 1.0 - (local[0].null_probability if nullable else 0.0)
+        # The fewest rows that hold enough: from below, as nulls are rounded.
+        needed = max(parents, int((parents - 1) / share)) if share > 0 else None
+        while needed is not None and needed - null_count(local[0], needed) < parents:
+            needed += 1
+        raise GenerationError(
+            f"{says}, and its parent holds {parents} key(s), but {rows} row(s) "
+            + (f"hold {children} key(s)" if nullable else "were asked for")
+            + (f": ask for at least {needed}" if needed is not None else "")
+            + ", or give it fewer parent rows."
+        )
+    if len(local) == 1 and local[0].unique and children > parents:
+        raise GenerationError(
+            f"{says} on the unique column {fk.columns[0]!r}, so each parent has "
+            f"exactly one row, but its parent holds {parents} key(s) for "
+            f"{children} row(s) that hold one. Ask for as many rows as it has keys."
+        )
+    starts = child_starts(parents, children, pass_seed(seed, "children"))
+    return SharedOut(starts, rows, seed)
+
+
+def apply_shared_out(
+    df: pl.DataFrame,
+    fk: ForeignKey,
+    parent_keys: pl.DataFrame,
+    shared: SharedOut,
+    *,
+    row_offset: int,
+) -> pl.DataFrame:
+    """`fk`'s columns written with the parent `shared` gives each row, nulls
+    included: a window onto the whole frame's."""
+    picks = shared.picks(row_offset, df.height)
+    return df.with_columns(
+        frames.plain(parent_keys[ref].gather(picks)).cast(df.schema[local]).alias(local)
+        for local, ref in zip(fk.columns, fk.ref_columns, strict=True)
     )
 
 

@@ -361,6 +361,7 @@ def _constraints_section(spec: TableSpec) -> list[str]:
             lines.append(
                 f"- **{_code(fk.name)}**: {_code(list(fk.columns))} -> "
                 f"{_code(f'{target}.{list(fk.ref_columns)}')}"
+                + (", every parent at least once" if fk.every_parent else "")
             )
 
     if spec.polymorphic_keys:
@@ -638,14 +639,16 @@ def _entity_lines(spec: TableSpec, entity_name: str) -> list[str]:
 
 
 def _relationship_lines(spec: TableSpec, entity_name: str) -> list[str]:
-    """One `Parent ||--o{ Child : "key"` line per foreign key."""
+    """One `Parent ||--o{ Child : "key"` line per foreign key: `||--|{`, one
+    or more, for a key every parent has a child by."""
     lines: list[str] = []
     for fk in spec.foreign_keys:
         target_name = (
             entity_name if fk.references == "self" else _mermaid_name(fk.references)
         )
         fk_label = fk.name.replace('"', "'") if fk.name else "references"
-        lines.append(f'    {target_name} ||--o{{ {entity_name} : "{fk_label}"')
+        many = "|{" if fk.every_parent else "o{"
+        lines.append(f'    {target_name} ||--{many} {entity_name} : "{fk_label}"')
     # A polymorphic key draws one edge per branch, labelled with its value.
     for key in spec.polymorphic_keys:
         for value, fk in key.branches.items():

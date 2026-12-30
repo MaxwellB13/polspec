@@ -201,6 +201,10 @@ TABLE_FIELDS: dict[type, dict[str, tuple[TableSpec, TableSpec]]] = {
         "references": (_keyed(references="Owners"), _keyed(references="Parents")),
         "ref_columns": (_keyed(), _keyed(ref_columns="id2")),
         "name": (_keyed(), _keyed(name="up")),
+        "every_parent": (
+            _keyed(references="Owners"),
+            _keyed(references="Owners", every_parent=True),
+        ),
     },
     PolymorphicKey: {
         "column": (_polymorphic(), _polymorphic(column="ref2")),

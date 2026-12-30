@@ -547,6 +547,46 @@ parent to both calls, or disable the check with
 Composite keys are sampled as one joint pick per row, so multi-column keys stay
 internally consistent.
 
+### Every parent at least once
+
+*Since 2.5.* Drawn at random, some parents get several rows and some none.
+Where none is wrong, as an order with no lines is, say so:
+
+```python
+class Baskets(FrameSpec):
+    id = ColSpec(pl.Int64, bounds=(1, 10_000), unique=True)
+
+class Items(FrameSpec):
+    basket_id = ColSpec(pl.Int64, bounds=(1, 10_000))
+    qty       = ColSpec(pl.Int64, bounds=(1, 9))
+
+    __foreign_keys__ = [
+        ForeignKey(
+            "basket_id", references=Baskets, ref_columns="id", every_parent=True
+        ),
+    ]
+
+baskets = Baskets.generate(1_000, seed=1)
+items = Items.generate(4_000, seed=2, references={Baskets: baskets})
+items["basket_id"].n_unique()  # 1000
+```
+
+Each basket gets one item, and the other 3,000 are shared out at random.
+Batches and scans hold the same rows. `validate()` reports baskets with no items
+as one `childless_parent` finding, which names some of them. No row of `Items` is
+at fault, so it is a finding about the whole frame, like a wrong row count.
+
+- **Too few rows** is an error that says how many to ask for. A `nullable` key
+  needs more, since its null rows have no parent. A `unique` one needs exactly
+  one row per parent.
+- **Nulls** are the key's to place, at exactly the declared rate. A nullable key
+  column can't also have rules, nor can a key over several columns include
+  a nullable one. `generate()` refuses both.
+- **Checks** on the same table are left to validation, since taking out a row
+  that fails one could leave a parent with none.
+- **A key into the spec's own rows** can't have it: every row would need another
+  pointing at it.
+
 With several related specs, a [`Registry`](registry.md) does the walk:
 `Registry(Customers, Orders, OrderLines).generate_all(1_000, seed=1)` generates
 parents first and threads each into its children, and `validate_all` checks

@@ -4,15 +4,31 @@ samples keys from a parent frame.
 Validation of foreign keys against data lives in `test_validation.py`.
 """
 
+import dataclasses
+
 import polars as pl
 import pytest
 from polspec import (
+    Check,
+    ColRule,
     ColSpec,
     ForeignKey,
     FrameSpec,
     GenerationError,
     SpecError,
+    TableSpec,
     ValidationError,
+    col,
+    diff,
+    drift,
+    from_dict,
+    generate,
+    generate_batches,
+    inspect,
+    scan,
+    to_dict,
+    to_markdown,
+    to_mermaid,
 )
 
 # ---------------------------------------------------------------------------
@@ -532,3 +548,220 @@ def test_a_many_to_one_foreign_key_is_a_window_onto_the_whole_frame():
     )
     assert batched.equals(whole)
     GenOrderSpec.validate(batched, references=refs)
+
+
+# ---------------------------------------------------------------------------
+# every_parent: each parent has at least one row
+# ---------------------------------------------------------------------------
+
+_ORDERS = TableSpec(
+    "Orders",
+    {
+        "id": ColSpec(pl.Int64, bounds=(1, 1_000_000), unique=True),
+        "ref": ColSpec(pl.String, format="email", unique=True),
+    },
+)
+_KNOWN = {"Orders": generate(_ORDERS, 500, seed=1)}
+
+
+def _lines(order: ColSpec | None = None, **given) -> TableSpec:
+    """Order lines keyed to `_ORDERS`, every order having one."""
+    key = {"columns": "order", "references": _ORDERS, "ref_columns": "id"}
+    key |= {"every_parent": True, **given.pop("key", {})}
+    columns = {
+        "order": order or ColSpec(pl.Int64, bounds=(1, 1_000_000)),
+        "ref": ColSpec(pl.String),
+        "qty": ColSpec(pl.Int64, bounds=(1, 9)),
+    }
+    return TableSpec("Lines", columns, foreign_keys=[ForeignKey(**key)], **given)
+
+
+_ID = ColSpec(pl.Int64, bounds=(1, 1_000_000))
+_EVERY = {
+    "plain": (_lines(), 5_000),
+    "one_each": (_lines(), 500),
+    "one_spare": (_lines(), 501),
+    "nullable": (
+        _lines(dataclasses.replace(_ID, nullable=True, null_probability=0.3)),
+        5_000,
+    ),
+    "nullable_exactly": (
+        _lines(dataclasses.replace(_ID, nullable=True, null_probability=0.3)),
+        714,
+    ),
+    "unique": (_lines(dataclasses.replace(_ID, unique=True)), 500),
+    "text": (_lines(key={"columns": "ref", "ref_columns": "ref"}), 5_000),
+    "composite": (
+        _lines(key={"columns": ["order", "ref"], "ref_columns": ["id", "ref"]}),
+        5_000,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _EVERY)
+def test_every_parent_has_a_row(case):
+    spec, rows = _EVERY[case]
+    key = spec.foreign_keys[0]
+    frame = generate(spec, rows, seed=1, references=_KNOWN)
+    assert inspect(spec, frame, references=_KNOWN).passed
+    keys = frame.select(key.columns).drop_nulls()
+    assert keys.n_unique() == 500
+    # Nulls at the declared rate, to the row.
+    column = spec.columns[key.columns[0]]
+    nulls = round(rows * (column.null_probability if column.nullable else 0.0))
+    assert rows - keys.height == nulls
+    assert drift(spec, frame).unchanged
+    # A window is the whole frame's there, however it is read.
+    batches = generate_batches(spec, rows, batch_size=333, seed=1, references=_KNOWN)
+    assert pl.concat(batches).equals(frame)
+    lazy = scan(spec, rows, seed=1, references=_KNOWN)
+    assert lazy.head(100).collect().equals(frame.head(100))
+    assert from_dict(to_dict(spec)) == spec
+
+
+def test_the_rows_past_one_each_are_shared_out_evenly_at_random():
+    """As drawing each on its own would: a mean of 20, and a variance near
+    it, not every parent the same."""
+    frame = generate(_lines(), 21 * 500, seed=1, references=_KNOWN)
+    extra = frame.group_by("order").len()["len"].cast(pl.Float64) - 1
+    assert extra.mean() == 20
+    assert extra.var() == pytest.approx(20, rel=0.25)
+    # Nor are the parents' first rows at the top of the frame.
+    assert 300 < frame["order"].head(500).n_unique() < 400
+
+
+def test_every_parent_under_cartesian_and_an_order():
+    spec = _lines(order_by=["order", "qty"])
+    frame = generate(spec, 2_000, seed=1, references=_KNOWN)
+    assert inspect(spec, frame, references=_KNOWN).passed
+    # The coverage set is larger than the rows asked for, and enough.
+    flags = {f"f{i}": ColSpec(pl.Boolean) for i in range(9)}
+    covered = _lines().with_columns(flags)
+    frame = generate(covered, 1, method="cartesian", seed=1, references=_KNOWN)
+    assert inspect(covered, frame, references=_KNOWN).passed
+
+
+def test_no_rows_and_no_parent_frame_ask_nothing_of_the_parents():
+    assert generate(_lines(), 0, seed=1, references=_KNOWN).height == 0
+    assert generate(_lines(), 5, seed=1).height == 5
+
+
+_NULLABLE = dataclasses.replace(_ID, nullable=True, null_probability=0.3)
+
+
+@pytest.mark.parametrize(
+    ("spec", "rows", "why"),
+    [
+        (_lines(), 499, "ask for at least 500,"),
+        (_lines(_NULLABLE), 600, "hold 420 key.* at least 714,"),
+        (_lines(dataclasses.replace(_ID, unique=True)), 501, "exactly one row"),
+        (
+            _lines(
+                dataclasses.replace(
+                    _NULLABLE, rules=[ColRule(when=col("qty") > 3, nullable=False)]
+                )
+            ),
+            5_000,
+            "the column's rules say so too",
+        ),
+        (
+            _lines(
+                _NULLABLE,
+                key={"columns": ["order", "ref"], "ref_columns": ["id", "ref"]},
+            ),
+            5_000,
+            "of which .'order'. are nullable",
+        ),
+    ],
+)
+def test_parents_that_cannot_each_have_a_row_are_refused_first(spec, rows, why):
+    with pytest.raises(GenerationError, match=why):
+        generate(spec, rows, references=_KNOWN)
+    with pytest.raises(GenerationError, match=why):
+        next(generate_batches(spec, rows, batch_size=10, references=_KNOWN))
+
+
+def test_the_fewest_rows_named_are_enough():
+    spec = _lines(_NULLABLE)
+    generate(spec, 714, seed=1, references=_KNOWN)
+    with pytest.raises(GenerationError):
+        generate(spec, 713, seed=1, references=_KNOWN)
+
+
+def test_a_key_into_its_own_rows_cannot_reach_every_one():
+    with pytest.raises(SpecError, match="none could come last"):
+        ForeignKey("a", references="self", every_parent=True)
+    with pytest.raises(SpecError, match="must be True or False"):
+        ForeignKey("a", references="P", every_parent=1)
+
+
+def test_a_childless_parent_is_a_finding_of_the_whole_frame():
+    spec = _lines()
+    frame = generate(spec, 5_000, seed=1, references=_KNOWN)
+    gone = sorted(_KNOWN["Orders"]["id"].head(7))
+    held = frame.filter(~pl.col("order").is_in(gone))
+    for given in (held, held.lazy()):
+        (finding,) = inspect(spec, given, references=_KNOWN).findings
+        assert finding.code == "childless_parent"
+        assert finding.details["parents"] == 7
+        assert len(finding.samples) == 5
+        assert set(finding.samples) <= set(gone)
+        assert finding.count is None and not finding.row_level
+    assert inspect(spec, held, references=_KNOWN, foreign_keys=False).passed
+    # A parent the parent table repeats, or leaves null, is asked for once or
+    # not at all.
+    parents = pl.concat([_KNOWN["Orders"]] * 2)
+    parents = parents.vstack(parents.head(1).with_columns(id=pl.lit(None, pl.Int64)))
+    assert inspect(spec, frame, references={"Orders": parents}).passed
+
+
+def test_a_parent_the_local_dtype_cannot_hold_is_childless():
+    parents = TableSpec("P", {"id": ColSpec(pl.Int64)})
+    spec = TableSpec(
+        "C",
+        {"p": ColSpec(pl.Int8)},
+        foreign_keys=[
+            ForeignKey("p", references="P", ref_columns="id", every_parent=True)
+        ],
+    )
+    known = {parents.name: pl.DataFrame({"id": [1, 1_000]})}
+    frame = pl.DataFrame({"p": [1]}, schema={"p": pl.Int8})
+    (finding,) = inspect(spec, frame, references=known).findings
+    assert finding.samples == (1_000,)
+
+
+def test_passing_rows_are_refused_where_they_leave_a_parent_childless():
+    spec = _lines()
+    frame = generate(spec, 5_000, seed=1, references=_KNOWN)
+    order = frame["order"][0]
+    spoilt = pl.when(pl.col("order") == order).then(99).otherwise("qty").alias("qty")
+    report = inspect(spec, frame.with_columns(spoilt), references=_KNOWN)
+    assert [f.code for f in report.findings] == ["bounds"]
+    with pytest.raises(ValueError, match="1 have none"):
+        report.passing_rows()
+    # One row of a parent with others is taken, and what is left passes.
+    twice = frame.with_row_index().filter(pl.col("order").is_duplicated())["index"][0]
+    spoilt = pl.when(pl.int_range(pl.len()) == twice).then(99).otherwise("qty")
+    report = inspect(spec, frame.with_columns(spoilt.alias("qty")), references=_KNOWN)
+    kept = report.passing_rows().collect()
+    assert kept.height == 4_999
+    assert inspect(spec, kept, references=_KNOWN).passed
+
+
+def test_checks_beside_every_parent_are_left_to_validation():
+    spec = _lines(checks=[Check(col("qty") > 1, name="several")])
+    with pytest.warns(UserWarning, match="could leave a parent with none"):
+        generate(spec, 5_000, seed=1, references=_KNOWN)
+    with pytest.raises(SpecError, match="every_parent=True"):
+        generate(spec, 5_000, seed=1, references=_KNOWN, checks=True)
+
+
+def test_every_parent_is_a_claim_of_its_own_to_diff_and_the_diagram():
+    bare, every = _lines(key={"every_parent": False}), _lines()
+    assert [(f.key, f.severity) for f in diff(bare, every)] == [
+        ("every_parent:fk_order__Orders", "breaking")
+    ]
+    assert [f.severity for f in diff(every, bare)] == ["compatible"]
+    assert "Orders ||--|{ Lines" in to_mermaid(every)
+    assert "Orders ||--o{ Lines" in to_mermaid(bare)
+    assert "every parent at least once" in to_markdown(every)

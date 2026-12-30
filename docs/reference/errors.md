@@ -72,6 +72,7 @@ through `report.rows(finding)`; structural ones describe the frame's shape.
 | `dtype` | structural | a column's dtype is not compatible with its declaration |
 | `dtype` | row-level | a compatible, wider dtype holds a value the declared one cannot — `Int8` declared, an `Int64` of 1000; keyed `<column>__dtype_range` |
 | `foreign_key_unresolved` | structural | a key references another spec and `references=` had no entry for it |
+| `childless_parent` | structural | a parent has no row here, and its foreign key says `every_parent=True`; `details` count them under `parents`, and `samples` hold up to five (*since 2.5*) |
 | `nullability` | row-level | a non-nullable column holds nulls |
 | `nan` | row-level | a float value holds NaN while `nan_probability` is `0` |
 | `choices` | row-level | a value is outside `choices` or the `Enum` categories |
@@ -119,7 +120,7 @@ otherwise. See [Schema and data drift](../how-to/drift.md).
 | `frequencies_moved` | `drift` | compatible | a weighted column's frequencies have moved from its `weights` by at least `frequency_tolerance`, and significantly |
 | `distribution_moved` | `drift` | compatible | the values have moved from a sample drawn from the declared `distribution` by at least `distribution_tolerance`, and significantly |
 | `cardinality_moved` | `drift` | compatible | declared `choices`, `Enum` categories or extra values the data never holds, and at their declared share would not miss by chance — never a finite format's own codes |
-| `constraint_added` | `diff` | breaking | `unique`, a validator, rule, check, composite key, foreign key, hierarchy or `rows` present only in the new spec, or a column no longer `optional` |
+| `constraint_added` | `diff` | breaking | `unique`, a validator, rule, check, composite key, foreign key, its `every_parent`, hierarchy or `rows` present only in the new spec, or a column no longer `optional` |
 | `constraint_removed` | `diff` | compatible | the reverse, including a column made `optional` |
 | `field_changed` | `diff` | compatible | `tags`, `description`, `default`, `weights`, `distribution`, `distribution_params`, `null_probability`, `pattern` or `seed_name` differ, or a table's `description` |
 

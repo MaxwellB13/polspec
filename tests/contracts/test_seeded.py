@@ -50,6 +50,7 @@ from cases import (
     POLY_PAIR,
     POLY_TREE,
     POLY_UNIQUE,
+    SHARED,
     STREAMED,
     STREAMED_PARENT,
     TABLE_CASES,
@@ -120,6 +121,11 @@ def _cases() -> dict[str, Callable[[], pl.DataFrame]]:
     cases["stream/scan"] = lambda: scan(
         streamed, 70_000, seed=29, batch_size=20_000, references=references
     ).collect()
+
+    for rows in (600, 70_000):
+        cases[f"keyed/every_parent/{rows}"] = lambda n=rows: generate(
+            SHARED, n, seed=31, references=references
+        )
 
     folders = {"F": generate(KEYED_TREE_PARENT, 600, seed=37)}
     cases["keyed/hierarchy"] = lambda: generate(

@@ -54,6 +54,7 @@ FindingCode = Literal[
     "check",
     "foreign_key",
     "foreign_key_unresolved",
+    "childless_parent",
     "hierarchy_multi_parent",
     "hierarchy_cycle",
     "hierarchy_depth",
@@ -376,8 +377,10 @@ class ValidationReport:
 
         Raises `ValueError` when a structural finding (a wrong `dtype`,
         `missing_columns`, `extra_columns`, `foreign_key_unresolved`,
-        `row_count`) is in the report: that is a verdict on the whole frame,
-        not on rows, so there is no row-level answer to give. A `dtype`
+        `childless_parent`, `row_count`) is in the report: that is a verdict
+        on the whole frame, not on rows, so there is no row-level answer to
+        give. So it does when taking the failing rows out leaves a parent
+        childless whose key says `every_parent=True`. A `dtype`
         finding about values the declared dtype cannot hold has rows, and
         does not raise. It raises too when fewer rows pass than the spec's
         `rows` allow, as no frame of what passed would be accepted.
@@ -391,7 +394,13 @@ class ValidationReport:
         if not self.findings:
             return self.frame
         index = self._row_index()
-        passing = self._settle(index)["passing"]
+        settled = self._settle(index)
+        passing, lost = settled["passing"], settled["lost"]["message"].to_list()
+        if lost:
+            raise ValueError(
+                "passing_rows() found rows that pass, but not a frame that does: "
+                f"with the failing rows taken out, {'; '.join(lost)}"
+            )
         if passing.height < self._min_rows:
             raise ValueError(
                 f"passing_rows() found {passing.height} passing row(s), but "
@@ -413,8 +422,9 @@ class ValidationReport:
     def _settle(self, index: str) -> dict[str, pl.DataFrame]:
         """The split, settled: rounds of validating what is left, until a
         round finds nothing. Returns the original positions (`index`) that
-        pass, and the rows a later round took, each with the finding key
-        that took it. Computed once per report.
+        pass, the rows a later round took, each with the finding key that
+        took it, and what the passing rows still fail as a whole: a parent
+        whose every child was taken. Computed once per report.
 
         Each round takes at least one row, or stops, so it ends. A report
         built by hand, with nothing to validate again with, settles after
@@ -425,10 +435,12 @@ class ValidationReport:
         indexed = self.frame.with_row_index(index).collect()
         kept = self._untouched(indexed.lazy(), index).collect()
         later: list[pl.DataFrame] = []
+        lost: list[str] = []
         while self._recheck is not None and kept.height:
             report = self._recheck(kept.drop(index).lazy())
             row_level = [f for f in report.findings if f.row_level]
-            if not row_level or len(row_level) < len(report.findings):
+            lost = [f.message for f in report.findings if f.code == "childless_parent"]
+            if not row_level or len(row_level) + len(lost) < len(report.findings):
                 break  # settled -- or a verdict on the whole frame, unchanged
             found = pl.concat(
                 [
@@ -444,6 +456,7 @@ class ValidationReport:
             kept = kept.join(found.select(index).unique(), on=index, how="anti")
         settled = {
             "passing": kept.select(index),
+            "lost": pl.DataFrame({"message": lost}, schema={"message": pl.String}),
             "later": (
                 pl.concat(later)
                 if later
